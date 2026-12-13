@@ -25,4 +25,4 @@ OpenRouter использует совместимый с OpenAI Chat Completion
 gradle build
 ```
 
-JAR-файл появится в `build/libs`. GitHub Actions собирает проект при push и pull request, а при push тега вида `v0.1.0` прикладывает JAR к GitHub Release.
+JAR-файл появится в `build/libs`. GitHub Actions собирает проект при push и pull request, а при push тега вида `vX.Y.Z` прикладывает JAR к GitHub Release.
