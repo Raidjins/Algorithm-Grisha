@@ -22,11 +22,14 @@ public final class AiApiClient {
 
     public static CompletableFuture<AiPlan> plan(String userCommand) {
         String systemPrompt = """
-                You classify a Minecraft single-player task.
-                Return only a JSON object with exactly one field, "action".
-                Use "gather_wood" only if the user asks to find or collect wood/logs from a tree.
-                For every other task use "unsupported".
-                Do not return code, commands, explanations, or additional fields.
+                Classify a Minecraft single-player task and return only JSON with string fields "action" and "item".
+                Allowed actions: "gather_wood", "gather_stone", "open_inventory", "craft", "unsupported".
+                Use "gather_wood" for collecting a tree log; "gather_stone" for mining stone or deepslate.
+                Use "open_inventory" only when asked to open the inventory.
+                For crafting, use action "craft" and item exactly one of:
+                "planks", "sticks", "crafting_table", "wooden_pickaxe", "stone_pickaxe".
+                For actions other than "craft", set item to an empty string.
+                Never return code, commands, explanations, or instructions.
                 """;
         return request(systemPrompt, userCommand).thenApply(AiApiClient::parsePlan);
     }
@@ -104,9 +107,20 @@ public final class AiApiClient {
                 .get("content").getAsString();
         JsonObject result = JsonParser.parseString(content.trim()).getAsJsonObject();
         String action = result.get("action").getAsString();
-        return new AiPlan("gather_wood".equals(action));
+        String item = result.has("item") && result.get("item").isJsonPrimitive()
+                ? result.get("item").getAsString()
+                : "";
+        boolean valid = switch (action) {
+            case "gather_wood", "gather_stone", "open_inventory", "unsupported" -> true;
+            case "craft" -> switch (item) {
+                case "planks", "sticks", "crafting_table", "wooden_pickaxe", "stone_pickaxe" -> true;
+                default -> false;
+            };
+            default -> false;
+        };
+        return valid ? new AiPlan(action, item) : new AiPlan("unsupported", "");
     }
 
-    public record AiPlan(boolean gatherWood) {
+    public record AiPlan(String action, String item) {
     }
 }

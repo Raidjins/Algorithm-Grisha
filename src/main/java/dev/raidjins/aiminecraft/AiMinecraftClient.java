@@ -2,8 +2,10 @@ package dev.raidjins.aiminecraft;
 
 import dev.raidjins.aiminecraft.config.ApiConfig;
 import dev.raidjins.aiminecraft.gui.ApiSettingsScreen;
-import dev.raidjins.aiminecraft.task.WoodGatheringTask;
 import dev.raidjins.aiminecraft.ai.AiApiClient;
+import dev.raidjins.aiminecraft.task.InventoryCraftingTask;
+import dev.raidjins.aiminecraft.task.ResourceGatheringTask;
+import dev.raidjins.aiminecraft.task.ResourceGatheringTask.ResourceKind;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
@@ -13,6 +15,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,7 +65,8 @@ public final class AiMinecraftClient implements ClientModInitializer {
                 planningTask = false;
                 planningRequestId++;
             }
-            WoodGatheringTask.tick(client);
+            ResourceGatheringTask.tick(client);
+            InventoryCraftingTask.tick(client);
         });
     }
 
@@ -91,8 +95,9 @@ public final class AiMinecraftClient implements ClientModInitializer {
             boolean wasPlanning = planningTask;
             planningTask = false;
             planningRequestId++;
-            if (WoodGatheringTask.isActive()) {
-                WoodGatheringTask.stop(client, "Задача остановлена.");
+            if (ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive()) {
+                ResourceGatheringTask.stop(client, "Задача остановлена.");
+                InventoryCraftingTask.stop(client, "Крафт остановлен.");
             } else if (wasPlanning) {
                 client.player.sendSystemMessage(Component.literal("Ожидание ответа ИИ остановлено."));
             } else {
@@ -102,7 +107,10 @@ public final class AiMinecraftClient implements ClientModInitializer {
         }
 
         if (command.equalsIgnoreCase("status")) {
-            client.player.sendSystemMessage(Component.literal(WoodGatheringTask.getStatus()));
+            String status = ResourceGatheringTask.isActive()
+                    ? ResourceGatheringTask.getStatus()
+                    : InventoryCraftingTask.getStatus();
+            client.player.sendSystemMessage(Component.literal(status));
             return;
         }
 
@@ -112,7 +120,7 @@ public final class AiMinecraftClient implements ClientModInitializer {
             return;
         }
 
-        if (WoodGatheringTask.isActive() || planningTask) {
+        if (ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive() || planningTask) {
             client.player.sendSystemMessage(
                     Component.literal("Дождись завершения текущей задачи или останови её: //ai stop"));
             return;
@@ -144,12 +152,17 @@ public final class AiMinecraftClient implements ClientModInitializer {
                         Component.literal("Не удалось получить план от ИИ. Проверь API и настройки."));
                 return;
             }
-            if (!plan.gatherWood()) {
-                client.player.sendSystemMessage(
-                        Component.literal("Пока поддерживается только задача добычи дерева."));
-                return;
+            switch (plan.action()) {
+                case "gather_wood" -> ResourceGatheringTask.start(client, ResourceKind.WOOD);
+                case "gather_stone" -> ResourceGatheringTask.start(client, ResourceKind.STONE);
+                case "open_inventory" -> {
+                    client.gui.setScreen(new InventoryScreen(client.player));
+                    client.player.sendSystemMessage(Component.literal("Открыл инвентарь."));
+                }
+                case "craft" -> InventoryCraftingTask.start(client, plan.item());
+                default -> client.player.sendSystemMessage(
+                        Component.literal("Эта задача пока не поддерживается."));
             }
-            WoodGatheringTask.start(client);
         }));
     }
 }
