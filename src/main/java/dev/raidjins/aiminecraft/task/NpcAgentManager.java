@@ -17,7 +17,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.ai.goal.FollowOwnerGoal;
 import net.minecraft.world.entity.animal.feline.Cat;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -137,7 +136,7 @@ public final class NpcAgentManager {
         }
         NpcAgent existingAgent = AGENTS.get(ownerId);
         if (existingAgent != null) {
-            Entity existing = owner.serverLevel().getEntity(existingAgent.entityId);
+            Entity existing = owner.level().getEntity(existingAgent.entityId);
             if (existing instanceof Cat cat && cat.isAlive()) {
                 tell(server, ownerId, "Твой AI-кот уже в мире.");
                 return;
@@ -145,9 +144,9 @@ public final class NpcAgentManager {
             AGENTS.remove(ownerId);
         }
 
-        Component displayName = Component.literal("AI Cat - " + owner.getGameProfile().getName());
+        Component displayName = Component.literal("AI Cat - " + owner.getName().getString());
         AABB nearby = owner.getBoundingBox().inflate(SEARCH_RADIUS);
-        Cat existingCat = owner.serverLevel().getEntitiesOfClass(Cat.class, nearby,
+        Cat existingCat = owner.level().getEntitiesOfClass(Cat.class, nearby,
                 cat -> cat.isTame() && cat.isOwnedBy(owner)
                         && cat.getCustomName() != null
                         && cat.getCustomName().getString().equals(displayName.getString()))
@@ -155,18 +154,23 @@ public final class NpcAgentManager {
 
         Cat cat = existingCat;
         if (cat == null) {
-            cat = EntityType.CAT.create(owner.serverLevel(), EntitySpawnReason.COMMAND);
-            if (cat == null) {
+            Entity created = BuiltInRegistries.ENTITY_TYPE
+                    .getValue(Identifier.parse("minecraft:cat"))
+                    .create(owner.level(), EntitySpawnReason.COMMAND);
+            if (!(created instanceof Cat createdCat)) {
                 tell(server, ownerId, "Не удалось создать кота-NPC.");
                 return;
             }
-            cat.moveTo(owner.getX() + 1.0, owner.getY(), owner.getZ() + 1.0, owner.getYRot(), 0.0F);
+            cat = createdCat;
+            cat.setPos(owner.getX() + 1.0, owner.getY(), owner.getZ() + 1.0);
+            cat.setYRot(owner.getYRot());
+            cat.setXRot(0.0F);
             cat.tame(owner);
             cat.setOrderedToSit(false);
             cat.setPersistenceRequired();
             cat.setCustomName(displayName);
             cat.setCustomNameVisible(true);
-            if (!owner.serverLevel().addFreshEntity(cat)) {
+            if (!owner.level().addFreshEntity(cat)) {
                 tell(server, ownerId, "Не удалось добавить кота в мир.");
                 return;
             }
@@ -185,7 +189,7 @@ public final class NpcAgentManager {
             if (owner == null) {
                 continue;
             }
-            ServerLevel level = owner.serverLevel();
+            ServerLevel level = owner.level();
             Entity entity = level.getEntity(agent.entityId);
             if (!(entity instanceof Cat cat) || !cat.isAlive()) {
                 agent.status = "NPC не найден в загруженной области. Используй //ai spawn.";
@@ -217,7 +221,7 @@ public final class NpcAgentManager {
             return;
         }
         ServerPlayer owner = server.getPlayerList().getPlayer(ownerId);
-        Entity entity = owner == null ? null : owner.serverLevel().getEntity(agent.entityId);
+        Entity entity = owner == null ? null : owner.level().getEntity(agent.entityId);
         List<ItemStack> items = new ArrayList<>(agent.inventory.getContainerSize());
         for (int i = 0; i < agent.inventory.getContainerSize(); i++) {
             items.add(agent.inventory.getItem(i).copy());
@@ -240,7 +244,7 @@ public final class NpcAgentManager {
             finishTask(server, agent, false, "Владелец вышел из мира.");
             return;
         }
-        Entity entity = owner.serverLevel().getEntity(agent.entityId);
+        Entity entity = owner.level().getEntity(agent.entityId);
         if (!(entity instanceof Cat cat) || !cat.isAlive()) {
             finishTask(server, agent, false, "AI-кот не найден. Создай его заново: //ai spawn.");
             return;
@@ -254,7 +258,7 @@ public final class NpcAgentManager {
                     agent.stepIndex++;
                 }
                 case "craft" -> {
-                    String failure = craft(agent.inventory, owner.serverLevel(), cat, step.item());
+                    String failure = craft(agent.inventory, owner.level(), cat, step.item());
                     if (failure != null) {
                         finishTask(server, agent, false, failure);
                         return;
@@ -263,7 +267,7 @@ public final class NpcAgentManager {
                     agent.stepIndex++;
                 }
                 case "place_block" -> {
-                    String failure = placeBlock(agent.inventory, owner.serverLevel(), cat, step.item());
+                    String failure = placeBlock(agent.inventory, owner.level(), cat, step.item());
                     if (failure != null) {
                         finishTask(server, agent, false, failure);
                         return;
@@ -272,7 +276,7 @@ public final class NpcAgentManager {
                     agent.stepIndex++;
                 }
                 case "gather_wood" -> {
-                    if (!prepareGather(agent, owner.serverLevel(), cat, true)) {
+                    if (!prepareGather(agent, owner.level(), cat, true)) {
                         finishTask(server, agent, false, "Не нашёл доступного дерева в радиусе поиска.");
                         return;
                     }
@@ -285,7 +289,7 @@ public final class NpcAgentManager {
                         finishTask(server, agent, false, "Для добычи камня NPC нужна кирка в его инвентаре.");
                         return;
                     }
-                    if (!prepareGather(agent, owner.serverLevel(), cat, false)) {
+                    if (!prepareGather(agent, owner.level(), cat, false)) {
                         finishTask(server, agent, false, "Не нашёл доступного камня в радиусе поиска.");
                         return;
                     }
@@ -294,12 +298,12 @@ public final class NpcAgentManager {
                     return;
                 }
                 case "go_to_structure" -> {
-                    BlockPos destination = findStructure(owner.serverLevel(), cat.blockPosition(), step.item());
+                    BlockPos destination = findStructure(owner.level(), cat.blockPosition(), step.item());
                     if (destination == null) {
                         finishTask(server, agent, false, "Не нашёл цель «" + step.item() + "» в области поиска.");
                         return;
                     }
-                    if (!setRoute(agent, owner.serverLevel(), cat.blockPosition(), destination, false)) {
+                    if (!setRoute(agent, owner.level(), cat.blockPosition(), destination, false)) {
                         finishTask(server, agent, false, "Не удалось построить маршрут к цели.");
                         return;
                     }
@@ -524,7 +528,8 @@ public final class NpcAgentManager {
                 }
             }
         }
-        result.sort(Comparator.comparingInt(BlockPos::getY).thenComparingInt(seed::distManhattan));
+        result.sort(Comparator.comparingInt((BlockPos pos) -> pos.getY())
+                .thenComparingInt(pos -> pos.distManhattan(seed)));
         return result;
     }
 
@@ -824,7 +829,7 @@ public final class NpcAgentManager {
 
     private static void finishTask(MinecraftServer server, NpcAgent agent, boolean success, String message) {
         ServerPlayer owner = server.getPlayerList().getPlayer(agent.ownerId);
-        if (owner != null && owner.serverLevel().getEntity(agent.entityId) instanceof Cat cat) {
+        if (owner != null && owner.level().getEntity(agent.entityId) instanceof Cat cat) {
             cat.getNavigation().stop();
         }
         agent.activity = Activity.IDLE;

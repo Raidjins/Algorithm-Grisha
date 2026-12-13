@@ -16,7 +16,6 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -45,9 +44,9 @@ public final class AiMinecraftClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ApiConfig.load();
-        npcScreenKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+        npcScreenKey = new KeyMapping(
                 "key.ai_minecraft.npc", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_I,
-                KeyMapping.Category.MISC));
+                KeyMapping.Category.MISC);
 
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
             if (screen instanceof TitleScreen) {
