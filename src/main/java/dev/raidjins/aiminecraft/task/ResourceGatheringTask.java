@@ -178,66 +178,6 @@ public final class ResourceGatheringTask {
             return;
         }
 
-        private static boolean advanceToNextTreeBlock(Minecraft client) {
-            while (!pendingTreeTargets.isEmpty()) {
-                BlockPos next = pendingTreeTargets.removeFirst();
-                if (!client.level.getBlockState(next).is(BlockTags.LOGS)) {
-                    continue;
-                }
-                List<BlockPos> route = TreePathfinder.findPath(
-                        client.level, client.player.blockPosition(), next);
-                if (route.isEmpty()) {
-                    continue;
-                }
-                targetBlock = next;
-                path = route;
-                pathIndex = route.size() > 1 ? 1 : 0;
-                miningTicks = 0;
-                state = State.WALKING;
-                stuckTicks = 0;
-                lastPosition = client.player.position();
-                tell(client, "Перехожу к следующему бревну дерева.");
-                return true;
-            }
-            return false;
-        }
-
-        private static List<BlockPos> findWoodCluster(Level level, BlockPos seed) {
-            ArrayDeque<BlockPos> queue = new ArrayDeque<>();
-            Set<BlockPos> visited = new HashSet<>();
-            List<BlockPos> cluster = new ArrayList<>();
-            queue.add(seed);
-            visited.add(seed);
-
-            while (!queue.isEmpty() && cluster.size() < 512) {
-                BlockPos current = queue.removeFirst();
-                if (!level.getBlockState(current).is(BlockTags.LOGS)) {
-                    continue;
-                }
-                cluster.add(current);
-                for (int dx = -1; dx <= 1; dx++) {
-                    for (int dy = -1; dy <= 1; dy++) {
-                        for (int dz = -1; dz <= 1; dz++) {
-                            if (dx == 0 && dy == 0 && dz == 0) {
-                                continue;
-                            }
-                            BlockPos neighbor = current.offset(dx, dy, dz);
-                            if (visited.add(neighbor)
-                                    && neighbor.distManhattan(seed) <= 24
-                                    && level.getBlockState(neighbor).is(BlockTags.LOGS)) {
-                                queue.add(neighbor);
-                            }
-                        }
-                    }
-                }
-            }
-
-            cluster.sort(java.util.Comparator
-                    .comparingInt((BlockPos pos) -> pos.getY())
-                    .thenComparingInt(pos -> pos.distManhattan(seed)));
-            return cluster;
-        }
-
         double dx = target.x - player.getX();
         double dy = target.y - player.getEyeY();
         double dz = target.z - player.getZ();
@@ -250,6 +190,66 @@ public final class ResourceGatheringTask {
         if (miningTicks > MAX_MINING_TICKS) {
             stop(client, "Не удалось добыть " + resourceName() + " за отведённое время.");
         }
+    }
+
+    private static boolean advanceToNextTreeBlock(Minecraft client) {
+        while (!pendingTreeTargets.isEmpty()) {
+            BlockPos next = pendingTreeTargets.removeFirst();
+            if (!client.level.getBlockState(next).is(BlockTags.LOGS)) {
+                continue;
+            }
+            List<BlockPos> route = TreePathfinder.findPath(
+                    client.level, client.player.blockPosition(), next);
+            if (route.isEmpty()) {
+                continue;
+            }
+            targetBlock = next;
+            path = route;
+            pathIndex = route.size() > 1 ? 1 : 0;
+            miningTicks = 0;
+            state = State.WALKING;
+            stuckTicks = 0;
+            lastPosition = client.player.position();
+            tell(client, "Перехожу к следующему бревну дерева.");
+            return true;
+        }
+        return false;
+    }
+
+    private static List<BlockPos> findWoodCluster(Level level, BlockPos seed) {
+        ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+        Set<BlockPos> visited = new HashSet<>();
+        List<BlockPos> cluster = new ArrayList<>();
+        queue.add(seed);
+        visited.add(seed);
+
+        while (!queue.isEmpty() && cluster.size() < 512) {
+            BlockPos current = queue.removeFirst();
+            if (!level.getBlockState(current).is(BlockTags.LOGS)) {
+                continue;
+            }
+            cluster.add(current);
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dy == 0 && dz == 0) {
+                            continue;
+                        }
+                        BlockPos neighbor = current.offset(dx, dy, dz);
+                        if (visited.add(neighbor)
+                                && neighbor.distManhattan(seed) <= 24
+                                && level.getBlockState(neighbor).is(BlockTags.LOGS)) {
+                            queue.add(neighbor);
+                        }
+                    }
+                }
+            }
+        }
+
+        cluster.sort(java.util.Comparator
+                .comparingInt((BlockPos pos) -> pos.getY())
+                .thenComparingInt(pos -> pos.distManhattan(seed)));
+        return cluster;
     }
 
     private static List<BlockPos> findTargetCandidates(Level level, BlockPos center, ResourceKind resourceKind) {
