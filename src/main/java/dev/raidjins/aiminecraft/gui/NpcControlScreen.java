@@ -1,34 +1,42 @@
 package dev.raidjins.aiminecraft.gui;
 
 import dev.raidjins.aiminecraft.ai.AiApiClient;
+import dev.raidjins.aiminecraft.task.GrishaEntity;
 import dev.raidjins.aiminecraft.task.NpcAgentManager;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.entity.EntityRenderer;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
 
 import java.util.List;
 import java.util.Locale;
 
 public final class NpcControlScreen extends Screen {
+    private static final int PANEL_MARGIN = 8;
+    private static final int INVENTORY_COLUMNS = 9;
+    private static final int INVENTORY_ROWS = 4;
+
     private EditBox instructionField;
     private String statusOverride;
     private int requestGeneration;
-    private float previewYaw = 180.0F;
-    private float previewPitch = -8.0F;
-    private boolean draggingPreview;
+    private boolean draggingView;
     private double lastDragX;
     private double lastDragY;
+    private float orbitYaw;
+    private float orbitPitch;
+    private GrishaEntity cameraGrisha;
+    private Entity previousCameraEntity;
+    private CameraType previousCameraType;
+    private float previousGrishaYaw;
+    private float previousGrishaPitch;
+    private float previousGrishaBodyYaw;
+    private float previousGrishaHeadYaw;
 
     public NpcControlScreen() {
         super(Component.literal("Гриша"));
@@ -36,97 +44,114 @@ public final class NpcControlScreen extends Screen {
 
     @Override
     protected void init() {
-        int rightWidth = Math.min(205, Math.max(180, width / 3));
-        int rightX = width - rightWidth - 10;
+        int panelWidth = sidebarWidth();
+        int panelX = width - panelWidth;
+        int innerWidth = panelWidth - PANEL_MARGIN * 2;
+        int fieldY = height - 90;
 
-        int stopWidth = 48;
-        int sendWidth = 68;
-        int gap = 6;
-        int fieldWidth = Math.max(80, rightX - 20 - 12 - sendWidth - stopWidth - gap * 2);
-        int fieldY = height - 52;
-        instructionField = new EditBox(font, 12, fieldY, fieldWidth, 20,
-                Component.literal("Поручение NPC"));
+        instructionField = new EditBox(font, panelX + PANEL_MARGIN, fieldY, innerWidth, 20,
+                Component.literal("Поручение для Гриши"));
         instructionField.setMaxLength(256);
         instructionField.setTextColor(0xFFFFFFFF);
         instructionField.setTextColorUneditable(0xFFE0E0E0);
-        instructionField.setHint(Component.literal("Поручение для Гриши"));
+        instructionField.setHint(Component.literal("Например: добудь дерево"));
         addRenderableWidget(instructionField);
+
+        int gap = 4;
+        int stopWidth = 52;
+        int sendWidth = innerWidth - stopWidth - gap;
+        int actionY = fieldY + 25;
         addRenderableWidget(Button.builder(Component.literal("Отправить"), button -> submitInstruction())
-                .bounds(12 + fieldWidth + gap, fieldY, sendWidth, 20).build());
+                .bounds(panelX + PANEL_MARGIN, actionY, sendWidth, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Стоп"), button -> {
                     NpcAgentManager.stop(Minecraft.getInstance());
                     statusOverride = null;
                 })
-                .bounds(12 + fieldWidth + gap + sendWidth + gap, fieldY, stopWidth, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Закрыть"), button -> onClose())
-                .bounds(rightX + rightWidth - 74, height - 25, 64, 18).build());
+                .bounds(panelX + PANEL_MARGIN + sendWidth + gap, actionY, stopWidth, 20).build());
+
+        int modeWidth = (innerWidth - gap) / 2;
+        int modeY = actionY + 24;
+        addRenderableWidget(Button.builder(Component.literal("Стоять"), button -> {
+                    NpcAgentManager.setFollowing(Minecraft.getInstance(), false);
+                    statusOverride = null;
+                })
+                .bounds(panelX + PANEL_MARGIN, modeY, modeWidth, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Следовать"), button -> {
+                    NpcAgentManager.setFollowing(Minecraft.getInstance(), true);
+                    statusOverride = null;
+                })
+                .bounds(panelX + PANEL_MARGIN + modeWidth + gap, modeY, modeWidth, 20).build());
+
+        configureCameraIfAvailable();
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        graphics.fill(0, 0, width, height, 0xD010141B);
-        int rightWidth = Math.min(205, Math.max(180, width / 3));
-        int rightX = width - rightWidth - 10;
-        int panelBottom = height - 31;
-        graphics.fill(rightX, 34, width - 10, panelBottom, 0xA0262D38);
+        configureCameraIfAvailable();
+        int panelWidth = sidebarWidth();
+        int panelX = width - panelWidth;
+        int panelBottom = height;
+        graphics.fill(panelX, 0, width, panelBottom, 0xD012151B);
+        graphics.fill(panelX, 0, panelX + 2, panelBottom, 0xCCBDC8D4);
         super.extractRenderState(graphics, mouseX, mouseY, delta);
 
-        graphics.text(font, "Гриша", 12, 12, 0xFFFFFFFF, true);
         NpcAgentManager.ClientView view = NpcAgentManager.getClientView();
-        graphics.text(font, "Гриша", rightX + 8, 40, 0xFFFFFFFF, true);
-        renderGrisha(graphics, view, rightX + 8, 58, width - 18, 156);
-        graphics.text(font, "Зажми ЛКМ на модели и двигай мышь для обзора 360°.",
-                rightX + 8, 150, 0xFFDAE2EA, true);
+        int left = panelX + PANEL_MARGIN;
+        int innerWidth = panelWidth - PANEL_MARGIN * 2;
+        graphics.text(font, "Гриша", left, 10, 0xFFFFFFFF, true);
 
         String health = String.format(Locale.ROOT, "Здоровье: %.1f / %.1f", view.health(), view.maxHealth());
-        graphics.text(font, health, rightX + 8, 162, 0xFFE0E0E0, true);
-        int barX = rightX + 8;
-        int barY = 176;
-        int barWidth = rightWidth - 16;
-        graphics.fill(barX, barY, barX + barWidth, barY + 6, 0xFF552C32);
+        graphics.text(font, health, left, 30, 0xFFF2F4F7, true);
+        int barY = 44;
+        graphics.fill(left, barY, left + innerWidth, barY + 7, 0xFF542D34);
         if (view.maxHealth() > 0) {
-            int currentWidth = (int) (barWidth * Math.max(0.0F,
+            int currentWidth = (int) (innerWidth * Math.max(0.0F,
                     Math.min(1.0F, view.health() / view.maxHealth())));
-            graphics.fill(barX, barY, barX + currentWidth, barY + 6, 0xFFE55353);
+            graphics.fill(left, barY, left + currentWidth, barY + 7, 0xFFE55353);
         }
 
-        graphics.text(font, "Инвентарь", rightX + 8, 188, 0xFFFFFFFF, true);
-        renderInventory(graphics, view.inventory(), rightX + 8, 202);
-
-        int leftWidth = Math.max(90, rightX - 20);
-        graphics.text(font, "Состояние", 12, 42, 0xFFFFFFFF, true);
         String status = statusOverride != null ? statusOverride : view.status();
-        List<net.minecraft.util.FormattedCharSequence> lines =
-                font.split(Component.literal(status), leftWidth);
-        for (int i = 0; i < Math.min(lines.size(), 6); i++) {
-            graphics.text(font, lines.get(i), 12, 60 + i * 12, 0xFFE0E0E0, true);
+        graphics.text(font, "Что делает:", left, 59, 0xFFFFFFFF, true);
+        List<net.minecraft.util.FormattedCharSequence> statusLines =
+                font.split(Component.literal(status), innerWidth);
+        for (int i = 0; i < Math.min(statusLines.size(), 3); i++) {
+            graphics.text(font, statusLines.get(i), left, 71 + i * 11, 0xFFE3E7EC, true);
         }
-        graphics.text(font, "Команды //ai по-прежнему управляют твоим игроком.",
-                12, height - 76, 0xFF9BA7B4, true);
+
+        graphics.text(font, "Инвентарь", left, 110, 0xFFFFFFFF, true);
+        renderInventory(graphics, view.inventory(), left, 124);
+        graphics.text(font, "Зажми ЛКМ на мире и двигай мышь,",
+                left, height - 133, 0xFFDCE3EA, true);
+        graphics.text(font, "чтобы облететь Гришу на 360°.",
+                left, height - 121, 0xFFDCE3EA, true);
+        if (cameraGrisha == null) {
+            graphics.text(font, "//ai spawn", left, 96, 0xFFFFD86B, true);
+        }
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        int rightWidth = Math.min(205, Math.max(180, width / 3));
-        int rightX = width - rightWidth - 10;
-        if (event.button() == 0 && event.x() >= rightX + 8 && event.x() <= width - 18
-                && event.y() >= 58 && event.y() <= 146) {
-            draggingPreview = true;
-            lastDragX = event.x();
-            lastDragY = event.y();
-            return true;
+        if (event.button() == 0 && event.x() < width - sidebarWidth()) {
+            configureCameraIfAvailable();
+            if (cameraGrisha != null) {
+                draggingView = true;
+                lastDragX = event.x();
+                lastDragY = event.y();
+                return true;
+            }
         }
         return super.mouseClicked(event, doubleClick);
     }
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
-        if (draggingPreview) {
-            previewYaw = (previewYaw + (float) ((event.x() - lastDragX) * 1.2)) % 360.0F;
-            previewPitch = Math.max(-65.0F, Math.min(65.0F,
-                    previewPitch + (float) ((event.y() - lastDragY) * 0.8)));
+        if (draggingView && cameraGrisha != null) {
+            orbitYaw = (orbitYaw + (float) (event.x() - lastDragX)) % 360.0F;
+            orbitPitch = Math.max(-65.0F, Math.min(65.0F,
+                    orbitPitch + (float) ((event.y() - lastDragY) * 0.7)));
             lastDragX = event.x();
             lastDragY = event.y();
+            applyOrbitRotation();
             return true;
         }
         return super.mouseDragged(event, deltaX, deltaY);
@@ -134,7 +159,7 @@ public final class NpcControlScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        draggingPreview = false;
+        draggingView = false;
         return super.mouseReleased(event);
     }
 
@@ -144,51 +169,76 @@ public final class NpcControlScreen extends Screen {
     }
 
     @Override
-    public void onClose() {
-        requestGeneration++;
-        super.onClose();
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
     }
 
-    private void renderGrisha(
-            GuiGraphicsExtractor graphics, NpcAgentManager.ClientView view, int x0, int y0, int x1, int y1) {
-        Minecraft client = Minecraft.getInstance();
-        if (client.level == null || view.entityId() < 0) {
-            graphics.text(font, "Сначала создай NPC:", x0, y0 + 26, 0xFFB8C2CC, true);
-            graphics.text(font, "//ai spawn", x0, y0 + 42, 0xFFFFFFFF, true);
+    @Override
+    public void removed() {
+        restoreCamera();
+        requestGeneration++;
+        super.removed();
+    }
+
+    private int sidebarWidth() {
+        return Math.min(260, Math.max(195, width / 3));
+    }
+
+    private void configureCameraIfAvailable() {
+        if (cameraGrisha != null || Minecraft.getInstance().level == null) {
             return;
         }
-        Entity entity = client.level.getEntity(view.entityId());
-        if (!(entity instanceof LivingEntity living)) {
-            graphics.text(font, "Гриша загружается...", x0, y0 + 26, 0xFFB8C2CC, true);
+        Minecraft client = Minecraft.getInstance();
+        NpcAgentManager.ClientView view = NpcAgentManager.getClientView();
+        Entity entity = view.entityId() < 0 ? null : client.level.getEntity(view.entityId());
+        if (!(entity instanceof GrishaEntity grisha)) {
             return;
         }
 
-        EntityRenderer<? super LivingEntity, ?> renderer =
-                client.getEntityRenderDispatcher().getRenderer(living);
-        var renderState = renderer.createRenderState(living, 1.0F);
-        renderState.shadowPieces.clear();
-        renderState.outlineColor = 0;
-        if (renderState instanceof AvatarRenderState avatarState) {
-            avatarState.bodyRot = 0.0F;
-            avatarState.yRot = 0.0F;
-            avatarState.xRot = previewPitch;
-            avatarState.isCrouching = false;
-            avatarState.walkAnimationPos = 0.0F;
-            avatarState.walkAnimationSpeed = 0.0F;
+        cameraGrisha = grisha;
+        previousCameraEntity = client.getCameraEntity();
+        previousCameraType = client.options.getCameraType();
+        previousGrishaYaw = grisha.getYRot();
+        previousGrishaPitch = grisha.getXRot();
+        previousGrishaBodyYaw = grisha.yBodyRot;
+        previousGrishaHeadYaw = grisha.yHeadRot;
+        orbitYaw = previousGrishaYaw;
+        orbitPitch = 0.0F;
+        client.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+        client.setCameraEntity(grisha);
+        applyOrbitRotation();
+    }
+
+    private void applyOrbitRotation() {
+        if (cameraGrisha == null) {
+            return;
         }
-        Vector3f translation = new Vector3f(0.0F, renderState.boundingBoxHeight / 2.0F, 0.0F);
-        Quaternionf rotation = new Quaternionf()
-                .rotateZ((float) Math.PI)
-                .rotateY((float) Math.toRadians(previewYaw));
-        Quaternionf cameraAngle = new Quaternionf().rotateX((float) Math.toRadians(previewPitch * 0.25F));
-        graphics.entity(renderState, 58.0F, translation, rotation, cameraAngle, x0, y0, x1, y1);
+        cameraGrisha.setYRot(orbitYaw);
+        cameraGrisha.setYHeadRot(orbitYaw);
+        cameraGrisha.setYBodyRot(orbitYaw);
+        cameraGrisha.setXRot(orbitPitch);
+    }
+
+    private void restoreCamera() {
+        if (cameraGrisha == null) {
+            return;
+        }
+        Minecraft client = Minecraft.getInstance();
+        cameraGrisha.setYRot(previousGrishaYaw);
+        cameraGrisha.setYHeadRot(previousGrishaHeadYaw);
+        cameraGrisha.setYBodyRot(previousGrishaBodyYaw);
+        cameraGrisha.setXRot(previousGrishaPitch);
+        client.options.setCameraType(previousCameraType);
+        client.setCameraEntity(previousCameraEntity != null && previousCameraEntity.isAlive()
+                ? previousCameraEntity
+                : client.player);
+        cameraGrisha = null;
     }
 
     private void renderInventory(
             GuiGraphicsExtractor graphics, List<ItemStack> inventory, int left, int top) {
-        for (int slot = 0; slot < 36; slot++) {
-            int x = left + (slot % 9) * 18;
-            int y = top + (slot / 9) * 18;
+        for (int slot = 0; slot < INVENTORY_COLUMNS * INVENTORY_ROWS; slot++) {
+            int x = left + (slot % INVENTORY_COLUMNS) * 18;
+            int y = top + (slot / INVENTORY_COLUMNS) * 18;
             graphics.fill(x, y, x + 17, y + 17, 0xFF3B424B);
             graphics.fill(x + 1, y + 1, x + 16, y + 16, 0xFF242A32);
             if (slot < inventory.size()) {
@@ -202,7 +252,7 @@ public final class NpcControlScreen extends Screen {
     private void submitInstruction() {
         String instruction = instructionField.getValue().trim();
         if (instruction.isEmpty()) {
-            statusOverride = "Введи поручение для NPC.";
+            statusOverride = "Введи поручение для Гриши.";
             return;
         }
         if (NpcAgentManager.getClientView().entityId() < 0) {

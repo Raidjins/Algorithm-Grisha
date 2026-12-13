@@ -129,6 +129,42 @@ public final class NpcAgentManager {
         });
     }
 
+    public static void setFollowing(Minecraft client, boolean following) {
+        MinecraftServer server = client.getSingleplayerServer();
+        if (server == null || client.player == null) {
+            return;
+        }
+        attachServer(server);
+        UUID ownerId = client.player.getUUID();
+        server.execute(() -> {
+            NpcAgent agent = AGENTS.get(ownerId);
+            if (agent == null) {
+                tell(server, ownerId, "Сначала создай Гришу командой //ai spawn.");
+                return;
+            }
+            ServerPlayer owner = server.getPlayerList().getPlayer(ownerId);
+            Entity entity = owner == null ? null : owner.level().getEntity(agent.entityId);
+            if (!(entity instanceof GrishaEntity grisha) || !grisha.isAlive()) {
+                tell(server, ownerId, "Гриша не найден. Создай его заново: //ai spawn.");
+                return;
+            }
+
+            agent.followOwner = following;
+            if (!following && !agent.steps.isEmpty()) {
+                finishTask(server, agent, false, "Поручение остановлено: Гриша остаётся на месте.");
+            }
+            grisha.getNavigation().stop();
+            grisha.setOrderedToSit(!following);
+            grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
+            if (following && agent.steps.isEmpty()) {
+                grisha.getGoalSelector().addGoal(6, new FollowOwnerGoal(grisha, 1.0, 10.0F, 5.0F));
+            }
+            agent.followGoalSuspended = !following || !agent.steps.isEmpty();
+            agent.status = following ? "Иду за владельцем." : "Стою на месте.";
+            tell(server, ownerId, following ? "Гриша снова следует за тобой." : "Гриша остановился на месте.");
+        });
+    }
+
     private static void spawnOnServer(MinecraftServer server, UUID ownerId) {
         ServerPlayer owner = server.getPlayerList().getPlayer(ownerId);
         if (owner == null) {
@@ -191,13 +227,14 @@ public final class NpcAgentManager {
                 agent.status = "Гриша не найден в загруженной области. Используй //ai spawn.";
                 continue;
             }
-            if (agent.followGoalSuspended != !agent.steps.isEmpty()) {
-                if (!agent.steps.isEmpty()) {
+            boolean suspendFollow = !agent.steps.isEmpty() || !agent.followOwner;
+            if (agent.followGoalSuspended != suspendFollow) {
+                if (suspendFollow) {
                     grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
                 } else {
                     grisha.getGoalSelector().addGoal(6, new FollowOwnerGoal(grisha, 1.0, 10.0F, 5.0F));
                 }
-                agent.followGoalSuspended = !agent.steps.isEmpty();
+                agent.followGoalSuspended = suspendFollow;
             }
             if (!agent.steps.isEmpty()) {
                 tickTask(server, agent, level, grisha);
@@ -866,6 +903,7 @@ public final class NpcAgentManager {
         private Activity activity = Activity.IDLE;
         private String status = "Следую за владельцем.";
         private boolean followGoalSuspended;
+        private boolean followOwner = true;
 
         private NpcAgent(UUID ownerId, int entityId) {
             this.ownerId = ownerId;
