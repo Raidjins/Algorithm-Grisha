@@ -302,8 +302,8 @@ public final class ResourceGatheringTask {
         if (client.player != null) {
             client.player.sendSystemMessage(Component.literal(message));
         }
+    }
 
-        private record TargetCandidate(BlockPos position, double distance) {
-        }
+    private record TargetCandidate(BlockPos position, double distance) {
     }
 }
