@@ -6,10 +6,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.entity.EntityRenderer;
-import net.minecraft.client.renderer.entity.state.EntityRenderState;
-import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -24,26 +24,32 @@ public final class NpcControlScreen extends Screen {
     private EditBox instructionField;
     private String statusOverride;
     private int requestGeneration;
+    private float previewYaw = 180.0F;
+    private float previewPitch = -8.0F;
+    private boolean draggingPreview;
+    private double lastDragX;
+    private double lastDragY;
 
     public NpcControlScreen() {
-        super(Component.literal("AI-кот"));
+        super(Component.literal("Гриша"));
     }
 
     @Override
     protected void init() {
         int rightWidth = Math.min(205, Math.max(180, width / 3));
-        int leftWidth = width - rightWidth - 24;
         int rightX = width - rightWidth - 10;
 
-        int stopWidth = 58;
-        int sendWidth = 62;
-        int gap = 4;
-        int fieldWidth = Math.max(80, width - sendWidth - stopWidth - gap * 2 - 24);
+        int stopWidth = 48;
+        int sendWidth = 68;
+        int gap = 6;
+        int fieldWidth = Math.max(80, rightX - 20 - 12 - sendWidth - stopWidth - gap * 2);
         int fieldY = height - 52;
         instructionField = new EditBox(font, 12, fieldY, fieldWidth, 20,
                 Component.literal("Поручение NPC"));
         instructionField.setMaxLength(256);
-        instructionField.setHint(Component.literal("Например: добудь дерево и скрафти доски"));
+        instructionField.setTextColor(0xFFFFFFFF);
+        instructionField.setTextColorUneditable(0xFFE0E0E0);
+        instructionField.setHint(Component.literal("Поручение для Гриши"));
         addRenderableWidget(instructionField);
         addRenderableWidget(Button.builder(Component.literal("Отправить"), button -> submitInstruction())
                 .bounds(12 + fieldWidth + gap, fieldY, sendWidth, 20).build());
@@ -58,17 +64,19 @@ public final class NpcControlScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
         graphics.fill(0, 0, width, height, 0xD010141B);
-        graphics.text(font, title, 12, 12, 0xFFFFFFFF, true);
-
-        NpcAgentManager.ClientView view = NpcAgentManager.getClientView();
         int rightWidth = Math.min(205, Math.max(180, width / 3));
         int rightX = width - rightWidth - 10;
         int panelBottom = height - 31;
         graphics.fill(rightX, 34, width - 10, panelBottom, 0xA0262D38);
-        graphics.text(font, "NPC", rightX + 8, 40, 0xFFFFFFFF, true);
-        renderCat(graphics, view, rightX + 8, 58, width - 18, 156);
+        super.extractRenderState(graphics, mouseX, mouseY, delta);
+
+        graphics.text(font, "Гриша", 12, 12, 0xFFFFFFFF, true);
+        NpcAgentManager.ClientView view = NpcAgentManager.getClientView();
+        graphics.text(font, "Гриша", rightX + 8, 40, 0xFFFFFFFF, true);
+        renderGrisha(graphics, view, rightX + 8, 58, width - 18, 156);
+        graphics.text(font, "Зажми ЛКМ на модели и двигай мышь для обзора 360°.",
+                rightX + 8, 150, 0xFFDAE2EA, true);
 
         String health = String.format(Locale.ROOT, "Здоровье: %.1f / %.1f", view.health(), view.maxHealth());
         graphics.text(font, health, rightX + 8, 162, 0xFFE0E0E0, true);
@@ -98,6 +106,39 @@ public final class NpcControlScreen extends Screen {
     }
 
     @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        int rightWidth = Math.min(205, Math.max(180, width / 3));
+        int rightX = width - rightWidth - 10;
+        if (event.button() == 0 && event.x() >= rightX + 8 && event.x() <= width - 18
+                && event.y() >= 58 && event.y() <= 146) {
+            draggingPreview = true;
+            lastDragX = event.x();
+            lastDragY = event.y();
+            return true;
+        }
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
+        if (draggingPreview) {
+            previewYaw = (previewYaw + (float) ((event.x() - lastDragX) * 1.2)) % 360.0F;
+            previewPitch = Math.max(-65.0F, Math.min(65.0F,
+                    previewPitch + (float) ((event.y() - lastDragY) * 0.8)));
+            lastDragX = event.x();
+            lastDragY = event.y();
+            return true;
+        }
+        return super.mouseDragged(event, deltaX, deltaY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        draggingPreview = false;
+        return super.mouseReleased(event);
+    }
+
+    @Override
     public boolean isPauseScreen() {
         return false;
     }
@@ -108,7 +149,7 @@ public final class NpcControlScreen extends Screen {
         super.onClose();
     }
 
-    private void renderCat(
+    private void renderGrisha(
             GuiGraphicsExtractor graphics, NpcAgentManager.ClientView view, int x0, int y0, int x1, int y1) {
         Minecraft client = Minecraft.getInstance();
         if (client.level == null || view.entityId() < 0) {
@@ -118,24 +159,28 @@ public final class NpcControlScreen extends Screen {
         }
         Entity entity = client.level.getEntity(view.entityId());
         if (!(entity instanceof LivingEntity living)) {
-            graphics.text(font, "Кот загружается...", x0, y0 + 26, 0xFFB8C2CC, true);
+            graphics.text(font, "Гриша загружается...", x0, y0 + 26, 0xFFB8C2CC, true);
             return;
         }
 
         EntityRenderer<? super LivingEntity, ?> renderer =
                 client.getEntityRenderDispatcher().getRenderer(living);
-        EntityRenderState renderState = renderer.createRenderState(living, 1.0F);
+        var renderState = renderer.createRenderState(living, 1.0F);
         renderState.shadowPieces.clear();
         renderState.outlineColor = 0;
-        if (renderState instanceof LivingEntityRenderState livingState) {
-            float rotation = (float) (System.currentTimeMillis() * 0.06 % 360.0);
-            livingState.bodyRot = rotation;
-            livingState.yRot = rotation;
-            livingState.xRot = -8.0F;
+        if (renderState instanceof AvatarRenderState avatarState) {
+            avatarState.bodyRot = 0.0F;
+            avatarState.yRot = 0.0F;
+            avatarState.xRot = previewPitch;
+            avatarState.isCrouching = false;
+            avatarState.walkAnimationPos = 0.0F;
+            avatarState.walkAnimationSpeed = 0.0F;
         }
         Vector3f translation = new Vector3f(0.0F, renderState.boundingBoxHeight / 2.0F, 0.0F);
-        Quaternionf rotation = new Quaternionf().rotateZ((float) Math.PI);
-        Quaternionf cameraAngle = new Quaternionf().rotateX((float) Math.toRadians(-10.0));
+        Quaternionf rotation = new Quaternionf()
+                .rotateZ((float) Math.PI)
+                .rotateY((float) Math.toRadians(previewYaw));
+        Quaternionf cameraAngle = new Quaternionf().rotateX((float) Math.toRadians(previewPitch * 0.25F));
         graphics.entity(renderState, 58.0F, translation, rotation, cameraAngle, x0, y0, x1, y1);
     }
 

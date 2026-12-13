@@ -137,50 +137,46 @@ public final class NpcAgentManager {
         NpcAgent existingAgent = AGENTS.get(ownerId);
         if (existingAgent != null) {
             Entity existing = owner.level().getEntity(existingAgent.entityId);
-            if (existing instanceof Cat cat && cat.isAlive()) {
-                tell(server, ownerId, "Твой AI-кот уже в мире.");
+            if (existing instanceof GrishaEntity grisha && grisha.isAlive()) {
+                tell(server, ownerId, "Гриша уже в мире.");
                 return;
             }
             AGENTS.remove(ownerId);
         }
 
-        Component displayName = Component.literal("AI Cat - " + owner.getName().getString());
+        Component displayName = Component.literal("Гриша");
         AABB nearby = owner.getBoundingBox().inflate(SEARCH_RADIUS);
-        Cat existingCat = owner.level().getEntitiesOfClass(Cat.class, nearby,
-                cat -> cat.isTame() && cat.isOwnedBy(owner)
-                        && cat.getCustomName() != null
-                        && cat.getCustomName().getString().equals(displayName.getString()))
+        GrishaEntity existingGrisha = owner.level().getEntitiesOfClass(GrishaEntity.class, nearby,
+                grisha -> grisha.isTame() && grisha.isOwnedBy(owner))
                 .stream().findFirst().orElse(null);
 
-        Cat cat = existingCat;
-        if (cat == null) {
-            Entity created = BuiltInRegistries.ENTITY_TYPE
-                    .getValue(Identifier.parse("minecraft:cat"))
-                    .create(owner.level(), EntitySpawnReason.COMMAND);
-            if (!(created instanceof Cat createdCat)) {
-                tell(server, ownerId, "Не удалось создать кота-NPC.");
+        GrishaEntity grisha = existingGrisha;
+        if (grisha == null) {
+            Entity created = GrishaEntityType.GRISHA.create(owner.level(), EntitySpawnReason.COMMAND);
+            if (!(created instanceof GrishaEntity createdGrisha)) {
+                tell(server, ownerId, "Не удалось создать Гришу.");
                 return;
             }
-            cat = createdCat;
-            cat.setPos(owner.getX() + 1.0, owner.getY(), owner.getZ() + 1.0);
-            cat.setYRot(owner.getYRot());
-            cat.setXRot(0.0F);
-            cat.tame(owner);
-            cat.setOrderedToSit(false);
-            cat.setPersistenceRequired();
-            cat.setCustomName(displayName);
-            cat.setCustomNameVisible(true);
-            if (!owner.level().addFreshEntity(cat)) {
-                tell(server, ownerId, "Не удалось добавить кота в мир.");
+            grisha = createdGrisha;
+            grisha.setPos(owner.getX() + 1.0, owner.getY(), owner.getZ() + 1.0);
+            grisha.setYRot(owner.getYRot());
+            grisha.setXRot(0.0F);
+            grisha.tame(owner);
+            grisha.setOrderedToSit(false);
+            grisha.setPersistenceRequired();
+            grisha.setCustomName(displayName);
+            grisha.setCustomNameVisible(true);
+            if (!owner.level().addFreshEntity(grisha)) {
+                tell(server, ownerId, "Не удалось добавить Гришу в мир.");
                 return;
             }
         }
 
-        cat.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
-        cat.getGoalSelector().addGoal(6, new FollowOwnerGoal(cat, 1.0, 10.0F, 5.0F));
-        NpcAgent agent = new NpcAgent(ownerId, cat.getId());
+        grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
+        grisha.getGoalSelector().addGoal(6, new FollowOwnerGoal(grisha, 1.0, 10.0F, 5.0F));
+        NpcAgent agent = new NpcAgent(ownerId, grisha.getId());
         AGENTS.put(ownerId, agent);
-        tell(server, ownerId, "AI-кот появился и будет следовать за тобой. Нажми I, чтобы открыть его окно.");
+        tell(server, ownerId, "Гриша появился и будет следовать за тобой. Нажми I, чтобы открыть его окно.");
     }
 
     private static void tickServer(MinecraftServer server) {
@@ -191,20 +187,20 @@ public final class NpcAgentManager {
             }
             ServerLevel level = owner.level();
             Entity entity = level.getEntity(agent.entityId);
-            if (!(entity instanceof Cat cat) || !cat.isAlive()) {
-                agent.status = "NPC не найден в загруженной области. Используй //ai spawn.";
+            if (!(entity instanceof GrishaEntity grisha) || !grisha.isAlive()) {
+                agent.status = "Гриша не найден в загруженной области. Используй //ai spawn.";
                 continue;
             }
             if (agent.followGoalSuspended != !agent.steps.isEmpty()) {
                 if (!agent.steps.isEmpty()) {
-                    cat.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
+                    grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
                 } else {
-                    cat.getGoalSelector().addGoal(6, new FollowOwnerGoal(cat, 1.0, 10.0F, 5.0F));
+                    grisha.getGoalSelector().addGoal(6, new FollowOwnerGoal(grisha, 1.0, 10.0F, 5.0F));
                 }
                 agent.followGoalSuspended = !agent.steps.isEmpty();
             }
             if (!agent.steps.isEmpty()) {
-                tickTask(server, agent, level, cat);
+                tickTask(server, agent, level, grisha);
             }
         }
     }
@@ -227,8 +223,8 @@ public final class NpcAgentManager {
             items.add(agent.inventory.getItem(i).copy());
         }
         ClientView next = new ClientView(agent.entityId,
-                entity instanceof Cat cat ? cat.getHealth() : 0.0F,
-                entity instanceof Cat cat ? cat.getMaxHealth() : 10.0F,
+                entity instanceof GrishaEntity grisha ? grisha.getHealth() : 0.0F,
+                entity instanceof GrishaEntity grisha ? grisha.getMaxHealth() : 10.0F,
                 List.copyOf(items), agent.status);
         client.execute(() -> {
             if (client.getSingleplayerServer() == server && client.player != null
@@ -245,8 +241,8 @@ public final class NpcAgentManager {
             return;
         }
         Entity entity = owner.level().getEntity(agent.entityId);
-        if (!(entity instanceof Cat cat) || !cat.isAlive()) {
-            finishTask(server, agent, false, "AI-кот не найден. Создай его заново: //ai spawn.");
+        if (!(entity instanceof GrishaEntity grisha) || !grisha.isAlive()) {
+            finishTask(server, agent, false, "Гриша не найден. Создай его заново: //ai spawn.");
             return;
         }
 
@@ -258,7 +254,7 @@ public final class NpcAgentManager {
                     agent.stepIndex++;
                 }
                 case "craft" -> {
-                    String failure = craft(agent.inventory, owner.level(), cat, step.item());
+                    String failure = craft(agent.inventory, owner.level(), grisha, step.item());
                     if (failure != null) {
                         finishTask(server, agent, false, failure);
                         return;
@@ -267,7 +263,7 @@ public final class NpcAgentManager {
                     agent.stepIndex++;
                 }
                 case "place_block" -> {
-                    String failure = placeBlock(agent.inventory, owner.level(), cat, step.item());
+                    String failure = placeBlock(agent.inventory, owner.level(), grisha, step.item());
                     if (failure != null) {
                         finishTask(server, agent, false, failure);
                         return;
@@ -276,7 +272,7 @@ public final class NpcAgentManager {
                     agent.stepIndex++;
                 }
                 case "gather_wood" -> {
-                    if (!prepareGather(agent, owner.level(), cat, true)) {
+                    if (!prepareGather(agent, owner.level(), grisha, true)) {
                         finishTask(server, agent, false, "Не нашёл доступного дерева в радиусе поиска.");
                         return;
                     }
@@ -289,7 +285,7 @@ public final class NpcAgentManager {
                         finishTask(server, agent, false, "Для добычи камня NPC нужна кирка в его инвентаре.");
                         return;
                     }
-                    if (!prepareGather(agent, owner.level(), cat, false)) {
+                    if (!prepareGather(agent, owner.level(), grisha, false)) {
                         finishTask(server, agent, false, "Не нашёл доступного камня в радиусе поиска.");
                         return;
                     }
@@ -298,12 +294,12 @@ public final class NpcAgentManager {
                     return;
                 }
                 case "go_to_structure" -> {
-                    BlockPos destination = findStructure(owner.level(), cat.blockPosition(), step.item());
+                    BlockPos destination = findStructure(owner.level(), grisha.blockPosition(), step.item());
                     if (destination == null) {
                         finishTask(server, agent, false, "Не нашёл цель «" + step.item() + "» в области поиска.");
                         return;
                     }
-                    if (!setRoute(agent, owner.level(), cat.blockPosition(), destination, false)) {
+                    if (!setRoute(agent, owner.level(), grisha.blockPosition(), destination, false)) {
                         finishTask(server, agent, false, "Не удалось построить маршрут к цели.");
                         return;
                     }
@@ -829,8 +825,8 @@ public final class NpcAgentManager {
 
     private static void finishTask(MinecraftServer server, NpcAgent agent, boolean success, String message) {
         ServerPlayer owner = server.getPlayerList().getPlayer(agent.ownerId);
-        if (owner != null && owner.level().getEntity(agent.entityId) instanceof Cat cat) {
-            cat.getNavigation().stop();
+        if (owner != null && owner.level().getEntity(agent.entityId) instanceof GrishaEntity grisha) {
+            grisha.getNavigation().stop();
         }
         agent.activity = Activity.IDLE;
         agent.steps = List.of();

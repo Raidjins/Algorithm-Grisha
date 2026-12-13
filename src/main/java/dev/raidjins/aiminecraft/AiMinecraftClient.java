@@ -2,6 +2,7 @@ package dev.raidjins.aiminecraft;
 
 import dev.raidjins.aiminecraft.config.ApiConfig;
 import dev.raidjins.aiminecraft.gui.ApiSettingsScreen;
+import dev.raidjins.aiminecraft.gui.GrishaRenderer;
 import dev.raidjins.aiminecraft.gui.NpcControlScreen;
 import dev.raidjins.aiminecraft.ai.AiApiClient;
 import dev.raidjins.aiminecraft.ai.AiStep;
@@ -10,6 +11,7 @@ import dev.raidjins.aiminecraft.task.BlockPlacementTask;
 import dev.raidjins.aiminecraft.task.ResourceGatheringTask;
 import dev.raidjins.aiminecraft.task.StructureNavigationTask;
 import dev.raidjins.aiminecraft.task.NpcAgentManager;
+import dev.raidjins.aiminecraft.task.GrishaEntityType;
 import dev.raidjins.aiminecraft.task.ResourceGatheringTask.ResourceKind;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
@@ -17,6 +19,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -44,6 +47,8 @@ public final class AiMinecraftClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ApiConfig.load();
+        GrishaEntityType.registerAttributes();
+        EntityRendererRegistry.register(GrishaEntityType.GRISHA, GrishaRenderer::new);
         npcScreenKey = new KeyMapping(
                 "key.ai_minecraft.npc", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_I,
                 KeyMapping.Category.MISC);
