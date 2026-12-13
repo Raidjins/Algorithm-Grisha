@@ -235,8 +235,8 @@ public final class ResourceGatheringTask {
         for (int slot = 0; slot < 9; slot++) {
             ItemStack stack = client.player.getInventory().getItem(slot);
             if (stack.is(ItemTags.PICKAXES)) {
-                selectedHotbarSlotBeforeTask = client.player.getInventory().selected;
-                client.player.getInventory().selected = slot;
+                selectedHotbarSlotBeforeTask = client.player.getInventory().getSelectedSlot();
+                client.player.getInventory().setSelectedSlot(slot);
                 return true;
             }
         }
@@ -245,7 +245,7 @@ public final class ResourceGatheringTask {
 
     private static void restoreSelectedSlot(Minecraft client) {
         if (selectedHotbarSlotBeforeTask >= 0 && client.player != null) {
-            client.player.getInventory().selected = selectedHotbarSlotBeforeTask;
+            client.player.getInventory().setSelectedSlot(selectedHotbarSlotBeforeTask);
         }
         selectedHotbarSlotBeforeTask = -1;
     }

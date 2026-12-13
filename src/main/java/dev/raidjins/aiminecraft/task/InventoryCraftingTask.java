@@ -6,7 +6,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
@@ -140,8 +140,8 @@ public final class InventoryCraftingTask {
                 stop(client, "Из этих материалов не получается " + displayName(targetItem) + ".");
                 return;
             }
-            client.gameMode.handleInventoryMouseClick(
-                    menu.containerId, 0, 0, ClickType.QUICK_MOVE, client.player);
+            client.gameMode.handleContainerInput(
+                    menu.containerId, 0, 0, ContainerInput.QUICK_MOVE, client.player);
             outputWaitTicks = 0;
             state = State.COLLECTING_OUTPUT;
             return;
@@ -219,12 +219,12 @@ public final class InventoryCraftingTask {
     }
 
     private static void moveOneItem(Minecraft client, AbstractContainerMenu menu, int sourceSlot, int gridSlot) {
-        client.gameMode.handleInventoryMouseClick(
-                menu.containerId, sourceSlot, 0, ClickType.PICKUP, client.player);
-        client.gameMode.handleInventoryMouseClick(
-                menu.containerId, gridSlot, 1, ClickType.PICKUP, client.player);
-        client.gameMode.handleInventoryMouseClick(
-                menu.containerId, sourceSlot, 0, ClickType.PICKUP, client.player);
+        client.gameMode.handleContainerInput(
+                menu.containerId, sourceSlot, 0, ContainerInput.PICKUP, client.player);
+        client.gameMode.handleContainerInput(
+                menu.containerId, gridSlot, 1, ContainerInput.PICKUP, client.player);
+        client.gameMode.handleContainerInput(
+                menu.containerId, sourceSlot, 0, ContainerInput.PICKUP, client.player);
     }
 
     private static BlockPos findCraftingTable(Minecraft client) {
