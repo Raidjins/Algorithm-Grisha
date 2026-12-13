@@ -44,6 +44,9 @@ public final class ResourceGatheringTask {
     private static int selectedHotbarSlotBeforeTask = -1;
     private static Vec3 lastPosition;
     private static final ArrayDeque<BlockPos> pendingTreeTargets = new ArrayDeque<>();
+    private static final Set<BlockPos> activeTreeLogs = new HashSet<>();
+    private static BlockPos activelyMinedBlock;
+    private static boolean completedSuccessfully;
 
     private ResourceGatheringTask() {
     }
@@ -52,6 +55,7 @@ public final class ResourceGatheringTask {
         if (client.player == null || client.level == null) {
             return;
         }
+        completedSuccessfully = false;
         if (client.gui.screen() != null) {
             client.gui.setScreen(null);
         }
@@ -62,6 +66,7 @@ public final class ResourceGatheringTask {
         }
 
         pendingTreeTargets.clear();
+        activeTreeLogs.clear();
         List<BlockPos> targets = findTargetCandidates(client.level, client.player.blockPosition(), resourceKind);
         if (targets.isEmpty()) {
             restoreSelectedSlot(client);
@@ -71,22 +76,36 @@ public final class ResourceGatheringTask {
 
         BlockPos target = null;
         List<BlockPos> route = List.of();
+        Set<BlockPos> consideredLogs = new HashSet<>();
         for (BlockPos candidate : targets) {
             if (resourceKind == ResourceKind.WOOD) {
-                pendingTreeTargets.addAll(findWoodCluster(client.level, candidate));
-                if (!pendingTreeTargets.isEmpty()) {
-                    target = pendingTreeTargets.removeFirst();
-                    route = TreePathfinder.findPath(client.level, client.player.blockPosition(), target);
+                if (!consideredLogs.add(candidate)) {
+                    continue;
+                }
+                List<BlockPos> cluster = findWoodCluster(client.level, candidate);
+                consideredLogs.addAll(cluster);
+                for (BlockPos log : cluster) {
+                    route = TreePathfinder.findPath(client.level, client.player.blockPosition(), log);
                     if (!route.isEmpty()) {
+                        target = log;
+                        activeTreeLogs.addAll(cluster);
+                        for (BlockPos otherLog : cluster) {
+                            if (!otherLog.equals(target)) {
+                                pendingTreeTargets.addLast(otherLog);
+                            }
+                        }
                         break;
                     }
                 }
-                continue;
-            }
-            route = TreePathfinder.findPath(client.level, client.player.blockPosition(), candidate);
-            if (!route.isEmpty()) {
-                target = candidate;
-                break;
+                if (target != null) {
+                    break;
+                }
+            } else {
+                route = TreePathfinder.findPath(client.level, client.player.blockPosition(), candidate);
+                if (!route.isEmpty()) {
+                    target = candidate;
+                    break;
+                }
             }
         }
         if (target == null) {
@@ -116,10 +135,18 @@ public final class ResourceGatheringTask {
         }
 
         if (isTargetGone(client.level.getBlockState(targetBlock))) {
+            stopBreaking(client);
+            activeTreeLogs.remove(targetBlock);
             if (kind == ResourceKind.WOOD && advanceToNextTreeBlock(client)) {
                 return;
             }
-            stop(client, "Добыча " + resourceName() + " завершена.");
+            boolean allTreeLogsReachable = kind != ResourceKind.WOOD
+                    || activeTreeLogs.stream()
+                            .noneMatch(pos -> client.level.getBlockState(pos).is(BlockTags.LOGS));
+            completedSuccessfully = allTreeLogsReachable;
+            stop(client, allTreeLogsReachable
+                    ? "Добыча " + resourceName() + " завершена."
+                    : "Часть брёвен дерева осталась недоступна, задача остановлена.");
             return;
         }
 
@@ -164,7 +191,16 @@ public final class ResourceGatheringTask {
             lastPosition = player.position();
         }
         if (stuckTicks > MAX_STUCK_TICKS) {
-            stop(client, "Маршрут заблокирован. Задача остановлена.");
+            List<BlockPos> reroute = TreePathfinder.findPath(
+                    client.level, player.blockPosition(), targetBlock);
+            if (reroute.isEmpty()) {
+                stop(client, "Маршрут заблокирован. Задача остановлена.");
+                return;
+            }
+            path = reroute;
+            pathIndex = reroute.size() > 1 ? 1 : 0;
+            stuckTicks = 0;
+            lastPosition = player.position();
         }
     }
 
@@ -172,8 +208,9 @@ public final class ResourceGatheringTask {
         releaseMovement(client);
         var player = client.player;
         Vec3 target = Vec3.atCenterOf(targetBlock);
-        double distanceSquared = player.position().distanceToSqr(target);
-        if (distanceSquared > 36.0) {
+        Vec3 eyePosition = new Vec3(player.getX(), player.getEyeY(), player.getZ());
+        double distanceSquared = eyePosition.distanceToSqr(target);
+        if (distanceSquared > 20.25) {
             stop(client, resourceName() + " оказалось вне досягаемости. Задача остановлена.");
             return;
         }
@@ -184,7 +221,33 @@ public final class ResourceGatheringTask {
         double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
         player.setYRot((float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F);
         player.setXRot((float) (-(Mth.atan2(dy, horizontalDistance) * (180.0 / Math.PI))));
-        client.options.keyAttack.setDown(true);
+
+        net.minecraft.world.phys.HitResult hit = player.pick(4.5, 1.0F, false);
+        if (kind == ResourceKind.WOOD
+                && hit instanceof net.minecraft.world.phys.BlockHitResult blockHit
+                && client.level.getBlockState(blockHit.getBlockPos()).is(BlockTags.LOGS)
+                && activeTreeLogs.contains(blockHit.getBlockPos())
+                && !blockHit.getBlockPos().equals(targetBlock)) {
+            targetBlock = blockHit.getBlockPos();
+            target = Vec3.atCenterOf(targetBlock);
+            dx = target.x - player.getX();
+            dy = target.y - player.getEyeY();
+            dz = target.z - player.getZ();
+            horizontalDistance = Math.sqrt(dx * dx + dz * dz);
+            player.setYRot((float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F);
+            player.setXRot((float) (-(Mth.atan2(dy, horizontalDistance) * (180.0 / Math.PI))));
+        }
+
+        net.minecraft.core.Direction hitFace = hit instanceof net.minecraft.world.phys.BlockHitResult blockHit
+                ? blockHit.getDirection()
+                : net.minecraft.core.Direction.UP;
+        if (!targetBlock.equals(activelyMinedBlock)) {
+            stopBreaking(client);
+            client.gameMode.startDestroyBlock(targetBlock, hitFace);
+            activelyMinedBlock = targetBlock;
+        } else {
+            client.gameMode.continueDestroyBlock(targetBlock, hitFace);
+        }
 
         miningTicks++;
         if (miningTicks > MAX_MINING_TICKS) {
@@ -238,6 +301,7 @@ public final class ResourceGatheringTask {
                         BlockPos neighbor = current.offset(dx, dy, dz);
                         if (visited.add(neighbor)
                                 && neighbor.distManhattan(seed) <= 24
+                                && level.hasChunkAt(neighbor)
                                 && level.getBlockState(neighbor).is(BlockTags.LOGS)) {
                             queue.add(neighbor);
                         }
@@ -255,8 +319,8 @@ public final class ResourceGatheringTask {
     private static List<BlockPos> findTargetCandidates(Level level, BlockPos center, ResourceKind resourceKind) {
         java.util.PriorityQueue<TargetCandidate> nearest =
                 new java.util.PriorityQueue<>(java.util.Comparator.comparingDouble(TargetCandidate::distance).reversed());
-        int minY = Math.max(level.getMinY(), center.getY() - 12);
-        int maxY = Math.min(level.getMaxY() - 1, center.getY() + 24);
+        int minY = Math.max(level.getMinY(), center.getY() - 32);
+        int maxY = Math.min(level.getMaxY() - 1, center.getY() + 48);
 
         for (int x = center.getX() - SEARCH_RADIUS; x <= center.getX() + SEARCH_RADIUS; x++) {
             for (int z = center.getZ() - SEARCH_RADIUS; z <= center.getZ() + SEARCH_RADIUS; z++) {
@@ -264,10 +328,12 @@ public final class ResourceGatheringTask {
                         + (z - center.getZ()) * (z - center.getZ()) > SEARCH_RADIUS * SEARCH_RADIUS) {
                     continue;
                 }
+                if (!level.hasChunkAt(new BlockPos(x, center.getY(), z))) {
+                    continue;
+                }
                 for (int y = minY; y <= maxY; y++) {
                     BlockPos candidate = new BlockPos(x, y, z);
-                    if (!level.hasChunkAt(candidate)
-                            || !isTarget(level.getBlockState(candidate), resourceKind)
+                    if (!isTarget(level.getBlockState(candidate), resourceKind)
                             || (resourceKind == ResourceKind.STONE
                             && (y < center.getY() - 2 || !hasExposedSide(level, candidate)))) {
                         continue;
@@ -337,6 +403,10 @@ public final class ResourceGatheringTask {
         return state != State.IDLE;
     }
 
+    public static boolean completedSuccessfully() {
+        return completedSuccessfully;
+    }
+
     public static String getStatus() {
         return switch (state) {
             case IDLE -> "Сейчас нет активной задачи.";
@@ -347,6 +417,7 @@ public final class ResourceGatheringTask {
 
     public static void stop(Minecraft client, String message) {
         releaseInputs(client);
+        stopBreaking(client);
         boolean wasActive = state != State.IDLE;
         state = State.IDLE;
         path = List.of();
@@ -358,6 +429,7 @@ public final class ResourceGatheringTask {
         restoreSelectedSlot(client);
         kind = null;
         pendingTreeTargets.clear();
+        activeTreeLogs.clear();
         if (wasActive && client.player != null && message != null) {
             tell(client, message);
         }
@@ -376,6 +448,13 @@ public final class ResourceGatheringTask {
 
     private static void releaseAttack(Minecraft client) {
         client.options.keyAttack.setDown(false);
+    }
+
+    private static void stopBreaking(Minecraft client) {
+        if (activelyMinedBlock != null && client.gameMode != null) {
+            client.gameMode.stopDestroyBlock();
+        }
+        activelyMinedBlock = null;
     }
 
     private static void tell(Minecraft client, String message) {

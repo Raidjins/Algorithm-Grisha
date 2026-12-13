@@ -24,13 +24,35 @@ final class TreePathfinder {
 
     static List<BlockPos> findPath(Level level, BlockPos start, BlockPos log) {
         Set<BlockPos> goals = new HashSet<>();
-        for (Direction direction : Direction.Plane.HORIZONTAL) {
-            BlockPos offset = new BlockPos(direction.getStepX(), 0, direction.getStepZ());
-            BlockPos goal = log.offset(offset);
-            if (isStandable(level, goal)) {
-                goals.add(goal);
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                for (int dy = -4; dy <= 1; dy++) {
+                    BlockPos goal = log.offset(dx, dy, dz);
+                    if (withinReach(goal, log) && isStandable(level, goal)) {
+                        goals.add(goal);
+                    }
+                }
             }
         }
+        return findPathToGoals(level, start, goals);
+    }
+
+    static List<BlockPos> findPathToBlock(Level level, BlockPos start, BlockPos target) {
+        Set<BlockPos> goals = new HashSet<>();
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            for (int distance = 1; distance <= 3; distance++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    BlockPos goal = target.relative(direction, distance).above(dy);
+                    if (isStandable(level, goal)) {
+                        goals.add(goal);
+                    }
+                }
+            }
+        }
+        return findPathToGoals(level, start, goals);
+    }
+
+    private static List<BlockPos> findPathToGoals(Level level, BlockPos start, Set<BlockPos> goals) {
         if (goals.isEmpty()) {
             return List.of();
         }
@@ -100,19 +122,19 @@ final class TreePathfinder {
     }
 
     private static List<Move> neighbors(BlockPos position) {
-        List<Move> result = new ArrayList<>(24);
+        List<Move> result = new ArrayList<>(32);
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 if (dx == 0 && dz == 0) {
                     continue;
                 }
                 boolean diagonal = dx != 0 && dz != 0;
-                for (int dy = -2; dy <= 2; dy++) {
+                for (int dy = -2; dy <= 1; dy++) {
                     int cost = diagonal ? 14 : 10;
                     if (dy > 0) {
                         cost += dy * 12;
                     } else if (dy < 0) {
-                        cost += dy * -2;
+                        cost += -dy * 6;
                     }
                     result.add(new Move(position.offset(dx, dy, dz), cost));
                 }
@@ -125,7 +147,10 @@ final class TreePathfinder {
         if (from.getX() != to.getX() && from.getZ() != to.getZ()) {
             BlockPos xCorner = new BlockPos(to.getX(), from.getY(), from.getZ());
             BlockPos zCorner = new BlockPos(from.getX(), from.getY(), to.getZ());
-            if (!isPassable(level, xCorner) || !isPassable(level, zCorner)) {
+            BlockPos xCornerAtTo = new BlockPos(to.getX(), to.getY(), from.getZ());
+            BlockPos zCornerAtTo = new BlockPos(from.getX(), to.getY(), to.getZ());
+            if (!isPassable(level, xCorner) || !isPassable(level, zCorner)
+                    || !isPassable(level, xCornerAtTo) || !isPassable(level, zCornerAtTo)) {
                 return false;
             }
         }
@@ -213,5 +238,12 @@ final class TreePathfinder {
     }
 
     private record Move(BlockPos position, int cost) {
+    }
+
+    private static boolean withinReach(BlockPos first, BlockPos second) {
+        double dx = first.getX() - second.getX();
+        double dy = first.getY() - second.getY();
+        double dz = first.getZ() - second.getZ();
+        return dx * dx + dy * dy + dz * dz <= 20.25;
     }
 }

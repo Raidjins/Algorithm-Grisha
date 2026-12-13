@@ -10,6 +10,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 public final class AiApiClient {
@@ -22,17 +24,21 @@ public final class AiApiClient {
 
     public static CompletableFuture<AiPlan> plan(String userCommand) {
         String systemPrompt = """
-                Classify a Minecraft single-player task and return only JSON with string fields "action" and "item".
-                Allowed actions: "gather_wood", "gather_stone", "open_inventory", "craft", "place_block", "unsupported".
-                Use "gather_wood" for collecting a tree log; "gather_stone" for mining stone or deepslate.
-                Use "open_inventory" only when asked to open the inventory.
-                For crafting, use action "craft" and item exactly one of:
-                "planks", "sticks", "crafting_table", "wooden_pickaxe", "stone_pickaxe".
-                For placing a block, use action "place_block" and item exactly one of:
-                "dirt", "cobblestone", "stone", "oak_planks", "spruce_planks",
-                "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks",
-                "crafting_table", "oak_log".
-                For actions other than "craft", set item to an empty string.
+                Turn the user's Minecraft single-player request into an ordered JSON plan:
+                {"steps":[{"action":"...","item":"..."}]}.
+                Return 1 to 8 steps, in the order they must be performed. Decompose multi-part requests
+                into steps. Include necessary material preparation and placement steps where needed:
+                logs -> planks -> crafting table -> place crafting table -> sticks -> pickaxe.
+                Allowed actions:
+                - "gather_wood" (item must be "")
+                - "gather_stone" (item must be "")
+                - "open_inventory" (item must be "")
+                - "craft" with item one of "planks", "sticks", "crafting_table", "wooden_pickaxe", "stone_pickaxe"
+                - "place_block" with item one of "dirt", "cobblestone", "stone", "oak_planks", "spruce_planks",
+                  "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks", "crafting_table", "oak_log"
+                - "go_to_structure" with item "crafting_table" or "village".
+                For an action without an item, use an empty string. If the task is unsupported, return
+                {"steps":[{"action":"unsupported","item":""}]}.
                 Never return code, commands, explanations, or instructions.
                 """;
         return request(systemPrompt, userCommand).thenApply(AiApiClient::parsePlan);
@@ -110,27 +116,52 @@ public final class AiApiClient {
                 .getAsJsonObject("message")
                 .get("content").getAsString();
         JsonObject result = JsonParser.parseString(content.trim()).getAsJsonObject();
-        String action = result.get("action").getAsString();
-        String item = result.has("item") && result.get("item").isJsonPrimitive()
-                ? result.get("item").getAsString()
-                : "";
-        boolean valid = switch (action) {
-            case "gather_wood", "gather_stone", "open_inventory", "unsupported" -> true;
-            case "craft" -> switch (item) {
-                case "planks", "sticks", "crafting_table", "wooden_pickaxe", "stone_pickaxe" -> true;
-                default -> false;
-            };
-            case "place_block" -> switch (item) {
-                case "dirt", "cobblestone", "stone", "oak_planks", "spruce_planks",
-                        "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks",
-                        "crafting_table", "oak_log" -> true;
-                default -> false;
-            };
-            default -> false;
-        };
-        return valid ? new AiPlan(action, item) : new AiPlan("unsupported", "");
+        if (!result.has("steps") || !result.get("steps").isJsonArray()) {
+            return AiPlan.unsupported();
+        }
+        JsonArray stepsJson = result.getAsJsonArray("steps");
+        if (stepsJson.size() == 0 || stepsJson.size() > 8) {
+            return AiPlan.unsupported();
+        }
+        List<AiStep> steps = new ArrayList<>();
+        for (var element : stepsJson) {
+            if (!element.isJsonObject()) {
+                return AiPlan.unsupported();
+            }
+            JsonObject step = element.getAsJsonObject();
+            if (!step.has("action") || !step.get("action").isJsonPrimitive()
+                    || !step.getAsJsonPrimitive("action").isString()
+                    || !step.has("item") || !step.get("item").isJsonPrimitive()
+                    || !step.getAsJsonPrimitive("item").isString()) {
+                return AiPlan.unsupported();
+            }
+            String action = step.get("action").getAsString();
+            String item = step.get("item").getAsString();
+            if (!isValidStep(action, item)) {
+                return AiPlan.unsupported();
+            }
+            steps.add(new AiStep(action, item));
+        }
+        return new AiPlan(List.copyOf(steps));
     }
 
-    public record AiPlan(String action, String item) {
+    private static boolean isValidStep(String action, String item) {
+        return switch (action) {
+            case "gather_wood", "gather_stone", "open_inventory", "unsupported" -> item.isEmpty();
+            case "craft" -> List.of(
+                    "planks", "sticks", "crafting_table", "wooden_pickaxe", "stone_pickaxe").contains(item);
+            case "place_block" -> List.of(
+                    "dirt", "cobblestone", "stone", "oak_planks", "spruce_planks",
+                    "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks",
+                    "crafting_table", "oak_log").contains(item);
+            case "go_to_structure" -> List.of("crafting_table", "village").contains(item);
+            default -> false;
+        };
+    }
+
+    public record AiPlan(List<AiStep> steps) {
+        private static AiPlan unsupported() {
+            return new AiPlan(List.of(new AiStep("unsupported", "")));
+        }
     }
 }

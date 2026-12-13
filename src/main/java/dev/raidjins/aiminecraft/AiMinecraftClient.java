@@ -3,9 +3,11 @@ package dev.raidjins.aiminecraft;
 import dev.raidjins.aiminecraft.config.ApiConfig;
 import dev.raidjins.aiminecraft.gui.ApiSettingsScreen;
 import dev.raidjins.aiminecraft.ai.AiApiClient;
+import dev.raidjins.aiminecraft.ai.AiStep;
 import dev.raidjins.aiminecraft.task.InventoryCraftingTask;
 import dev.raidjins.aiminecraft.task.BlockPlacementTask;
 import dev.raidjins.aiminecraft.task.ResourceGatheringTask;
+import dev.raidjins.aiminecraft.task.StructureNavigationTask;
 import dev.raidjins.aiminecraft.task.ResourceGatheringTask.ResourceKind;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -21,12 +23,17 @@ import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.List;
+
 public final class AiMinecraftClient implements ClientModInitializer {
     public static final String MOD_ID = "ai_minecraft";
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
     private static boolean planningTask;
     private static long planningRequestId;
     private static ClientLevel planningLevel;
+    private static List<AiStep> plannedSteps = List.of();
+    private static int plannedStepIndex;
+    private static boolean awaitingStep;
 
     @Override
     public void onInitializeClient() {
@@ -69,6 +76,8 @@ public final class AiMinecraftClient implements ClientModInitializer {
             ResourceGatheringTask.tick(client);
             InventoryCraftingTask.tick(client);
             BlockPlacementTask.tick(client);
+            StructureNavigationTask.tick(client);
+            advancePlan(client);
         });
     }
 
@@ -95,15 +104,22 @@ public final class AiMinecraftClient implements ClientModInitializer {
 
         if (command.equalsIgnoreCase("stop")) {
             boolean wasPlanning = planningTask;
+            boolean wasSequencing = !plannedSteps.isEmpty();
             planningTask = false;
             planningRequestId++;
+            plannedSteps = List.of();
+            plannedStepIndex = 0;
+            awaitingStep = false;
             if (ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive()
-                    || BlockPlacementTask.isActive()) {
+                    || BlockPlacementTask.isActive() || StructureNavigationTask.isActive()) {
                 ResourceGatheringTask.stop(client, "Задача остановлена.");
                 InventoryCraftingTask.stop(client, "Крафт остановлен.");
                 BlockPlacementTask.stop(client, "Размещение блока остановлено.");
+                StructureNavigationTask.stop(client, "Навигация остановлена.");
             } else if (wasPlanning) {
                 client.player.sendSystemMessage(Component.literal("Ожидание ответа ИИ остановлено."));
+            } else if (wasSequencing) {
+                client.player.sendSystemMessage(Component.literal("Цепочка задач остановлена."));
             } else {
                 client.player.sendSystemMessage(Component.literal("Нет активной задачи."));
             }
@@ -113,9 +129,15 @@ public final class AiMinecraftClient implements ClientModInitializer {
         if (command.equalsIgnoreCase("status")) {
             String status = ResourceGatheringTask.isActive()
                     ? ResourceGatheringTask.getStatus()
+                    : StructureNavigationTask.isActive()
+                            ? StructureNavigationTask.getStatus()
                     : BlockPlacementTask.isActive()
                             ? BlockPlacementTask.getStatus()
                             : InventoryCraftingTask.getStatus();
+            if (awaitingStep && !plannedSteps.isEmpty()) {
+                status = "Цепочка: шаг " + (plannedStepIndex + 1) + " из " + plannedSteps.size()
+                        + ". " + status;
+            }
             client.player.sendSystemMessage(Component.literal(status));
             return;
         }
@@ -127,7 +149,8 @@ public final class AiMinecraftClient implements ClientModInitializer {
         }
 
         if (ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive()
-                || BlockPlacementTask.isActive() || planningTask) {
+                || BlockPlacementTask.isActive() || StructureNavigationTask.isActive()
+                || planningTask || !plannedSteps.isEmpty()) {
             client.player.sendSystemMessage(
                     Component.literal("Дождись завершения текущей задачи или останови её: //ai stop"));
             return;
@@ -159,18 +182,97 @@ public final class AiMinecraftClient implements ClientModInitializer {
                         Component.literal("Не удалось получить план от ИИ. Проверь API и настройки."));
                 return;
             }
-            switch (plan.action()) {
+            if (plan.steps().size() == 1 && plan.steps().get(0).action().equals("unsupported")) {
+                client.player.sendSystemMessage(Component.literal("Эта задача пока не поддерживается."));
+                return;
+            }
+            plannedSteps = plan.steps();
+            plannedStepIndex = 0;
+            awaitingStep = false;
+            startNextStep(client);
+        }));
+    }
+
+    private static void advancePlan(Minecraft client) {
+        if (!awaitingStep || plannedSteps.isEmpty() || isStepActive()) {
+            return;
+        }
+
+        AiStep current = plannedSteps.get(plannedStepIndex);
+        if (!didStepSucceed(current)) {
+            plannedSteps = List.of();
+            plannedStepIndex = 0;
+            awaitingStep = false;
+            if (client.player != null) {
+                client.player.sendSystemMessage(Component.literal(
+                        "Цепочка остановлена: шаг \"" + current.action() + "\" не выполнен."));
+            }
+            return;
+        }
+        plannedStepIndex++;
+        awaitingStep = false;
+        startNextStep(client);
+    }
+
+    private static void startNextStep(Minecraft client) {
+        while (plannedStepIndex < plannedSteps.size()) {
+            AiStep step = plannedSteps.get(plannedStepIndex);
+            switch (step.action()) {
                 case "gather_wood" -> ResourceGatheringTask.start(client, ResourceKind.WOOD);
                 case "gather_stone" -> ResourceGatheringTask.start(client, ResourceKind.STONE);
                 case "open_inventory" -> {
                     client.gui.setScreen(new InventoryScreen(client.player));
                     client.player.sendSystemMessage(Component.literal("Открыл инвентарь."));
+                    plannedStepIndex++;
+                    continue;
                 }
-                case "craft" -> InventoryCraftingTask.start(client, plan.item());
-                case "place_block" -> BlockPlacementTask.start(client, plan.item());
-                default -> client.player.sendSystemMessage(
-                        Component.literal("Эта задача пока не поддерживается."));
+                case "craft" -> InventoryCraftingTask.start(client, step.item());
+                case "place_block" -> BlockPlacementTask.start(client, step.item());
+                case "go_to_structure" -> StructureNavigationTask.start(client, step.item());
+                default -> {
+                    plannedSteps = List.of();
+                    plannedStepIndex = 0;
+                    if (client.player != null) {
+                        client.player.sendSystemMessage(
+                                Component.literal("Эта задача пока не поддерживается."));
+                    }
+                    return;
+                }
             }
-        }));
+            if (!isStepActive()) {
+                plannedSteps = List.of();
+                plannedStepIndex = 0;
+                awaitingStep = false;
+                return;
+            }
+            awaitingStep = true;
+            if (plannedSteps.size() > 1 && client.player != null) {
+                client.player.sendSystemMessage(Component.literal(
+                        "Шаг " + (plannedStepIndex + 1) + " из " + plannedSteps.size() + " запущен."));
+            }
+            return;
+        }
+
+        plannedSteps = List.of();
+        plannedStepIndex = 0;
+        awaitingStep = false;
+        if (client.player != null) {
+            client.player.sendSystemMessage(Component.literal("Все шаги задачи выполнены."));
+        }
+    }
+
+    private static boolean isStepActive() {
+        return ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive()
+                || BlockPlacementTask.isActive() || StructureNavigationTask.isActive();
+    }
+
+    private static boolean didStepSucceed(AiStep step) {
+        return switch (step.action()) {
+            case "gather_wood", "gather_stone" -> ResourceGatheringTask.completedSuccessfully();
+            case "craft" -> InventoryCraftingTask.completedSuccessfully();
+            case "place_block" -> BlockPlacementTask.completedSuccessfully();
+            case "go_to_structure" -> StructureNavigationTask.completedSuccessfully();
+            default -> false;
+        };
     }
 }

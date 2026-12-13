@@ -35,6 +35,7 @@ public final class InventoryCraftingTask {
     private static int outputWaitTicks;
     private static int menuWaitTicks;
     private static boolean useCraftingTable;
+    private static boolean completedSuccessfully;
 
     private InventoryCraftingTask() {
     }
@@ -48,6 +49,7 @@ public final class InventoryCraftingTask {
             return;
         }
 
+        completedSuccessfully = false;
         targetItem = item;
         if (item.equals("wooden_pickaxe") || item.equals("stone_pickaxe")) {
             BlockPos table = findCraftingTable(client);
@@ -148,6 +150,7 @@ public final class InventoryCraftingTask {
         }
 
         if (state == State.COLLECTING_OUTPUT && ++outputWaitTicks >= 5) {
+            completedSuccessfully = true;
             tell(client, "Крафт " + displayName(targetItem) + " выполнен, если хватило материалов.");
             reset();
         }
@@ -155,6 +158,10 @@ public final class InventoryCraftingTask {
 
     public static boolean isActive() {
         return state != State.IDLE;
+    }
+
+    public static boolean completedSuccessfully() {
+        return completedSuccessfully;
     }
 
     public static String getStatus() {

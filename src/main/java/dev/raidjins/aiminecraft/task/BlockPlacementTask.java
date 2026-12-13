@@ -7,6 +7,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -23,8 +24,11 @@ public final class BlockPlacementTask {
     private static State state = State.IDLE;
     private static String blockName = "";
     private static BlockPos targetBlock;
+    private static Block targetBlockType;
     private static int placementTicks;
     private static int selectedHotbarSlotBeforeTask = -1;
+    private static int swappedInventorySlot = -1;
+    private static boolean completedSuccessfully;
 
     private BlockPlacementTask() {
     }
@@ -33,6 +37,10 @@ public final class BlockPlacementTask {
         if (client.player == null || client.level == null) {
             return;
         }
+        if (client.gui.screen() != null) {
+            client.gui.setScreen(null);
+        }
+        completedSuccessfully = false;
         if (itemName == null || itemName.isBlank()) {
             tell(client, "Не указано, какой блок поставить.");
             return;
@@ -58,6 +66,7 @@ public final class BlockPlacementTask {
 
         blockName = itemName;
         targetBlock = target;
+        targetBlockType = block;
         placementTicks = 0;
         state = State.PLACING;
         tell(client, "Устанавливаю блок " + itemName + ".");
@@ -73,8 +82,13 @@ public final class BlockPlacementTask {
         }
 
         BlockState stateAtTarget = client.level.getBlockState(targetBlock);
-        if (!stateAtTarget.getCollisionShape(client.level, targetBlock).isEmpty()) {
+        if (stateAtTarget.is(targetBlockType)) {
+            completedSuccessfully = true;
             stop(client, "Блок " + blockName + " установлен.");
+            return;
+        }
+        if (!stateAtTarget.getCollisionShape(client.level, targetBlock).isEmpty()) {
+            stop(client, "Место установки занято другим блоком.");
             return;
         }
 
@@ -153,10 +167,33 @@ public final class BlockPlacementTask {
                 return true;
             }
         }
+        for (int slot = 9; slot < 36; slot++) {
+            ItemStack stack = client.player.getInventory().getItem(slot);
+            if (!stack.isEmpty() && stack.is(item)) {
+                selectedHotbarSlotBeforeTask = client.player.getInventory().getSelectedSlot();
+                client.gameMode.handleContainerInput(
+                        client.player.containerMenu.containerId,
+                        slot + 9,
+                        selectedHotbarSlotBeforeTask,
+                        ContainerInput.SWAP,
+                        client.player);
+                swappedInventorySlot = slot;
+                return true;
+            }
+        }
         return false;
     }
 
     private static void restoreSelectedSlot(Minecraft client) {
+        if (swappedInventorySlot >= 0 && client.player != null && client.gameMode != null) {
+            client.gameMode.handleContainerInput(
+                    client.player.containerMenu.containerId,
+                    swappedInventorySlot + 9,
+                    selectedHotbarSlotBeforeTask,
+                    ContainerInput.SWAP,
+                    client.player);
+        }
+        swappedInventorySlot = -1;
         if (selectedHotbarSlotBeforeTask >= 0 && client.player != null) {
             client.player.getInventory().setSelectedSlot(selectedHotbarSlotBeforeTask);
         }
@@ -165,6 +202,10 @@ public final class BlockPlacementTask {
 
     public static boolean isActive() {
         return state != State.IDLE;
+    }
+
+    public static boolean completedSuccessfully() {
+        return completedSuccessfully;
     }
 
     public static String getStatus() {
@@ -177,6 +218,7 @@ public final class BlockPlacementTask {
         boolean wasActive = state != State.IDLE;
         state = State.IDLE;
         targetBlock = null;
+        targetBlockType = null;
         placementTicks = 0;
         blockName = "";
         restoreSelectedSlot(client);
