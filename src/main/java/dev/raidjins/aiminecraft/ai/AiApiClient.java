@@ -72,14 +72,16 @@ public final class AiApiClient {
         messages.add(message("user", userPrompt));
         body.add("messages", messages);
 
-        HttpRequest request = HttpRequest.newBuilder(uri)
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(30))
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString()));
+        if ("openrouter.ai".equalsIgnoreCase(uri.getHost())) {
+            requestBuilder.header("X-OpenRouter-Title", "AI Minecraft");
+        }
 
-        return HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+        return HTTP_CLIENT.sendAsync(requestBuilder.build(), HttpResponse.BodyHandlers.ofString())
                 .thenApply(response -> {
                     if (response.statusCode() < 200 || response.statusCode() >= 300) {
                         throw new IllegalStateException("AI API returned HTTP " + response.statusCode());

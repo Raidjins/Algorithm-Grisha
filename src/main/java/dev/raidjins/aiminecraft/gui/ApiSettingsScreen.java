@@ -48,16 +48,18 @@ public final class ApiSettingsScreen extends Screen {
                 FormattedCharSequence.forward("*".repeat(text.length()), Style.EMPTY));
         addRenderableWidget(apiKeyField);
 
-        int buttonWidth = 100;
-        int buttonGap = 6;
-        int buttonStart = centerX - (buttonWidth * 3 + buttonGap * 2) / 2;
+        int buttonWidth = 76;
+        int buttonGap = 4;
+        int buttonStart = centerX - (buttonWidth * 4 + buttonGap * 3) / 2;
         int buttonY = 190;
         addRenderableWidget(Button.builder(Component.literal("Проверить"), button -> testConnection())
                 .bounds(buttonStart, buttonY, buttonWidth, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Сохранить"), button -> saveSettings())
+        addRenderableWidget(Button.builder(Component.literal("OpenRouter"), button -> useOpenRouter())
                 .bounds(buttonStart + buttonWidth + buttonGap, buttonY, buttonWidth, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Очистить ключ"), button -> clearKey())
+        addRenderableWidget(Button.builder(Component.literal("Сохранить"), button -> saveSettings())
                 .bounds(buttonStart + (buttonWidth + buttonGap) * 2, buttonY, buttonWidth, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Очистить"), button -> clearKey())
+                .bounds(buttonStart + (buttonWidth + buttonGap) * 3, buttonY, buttonWidth, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Назад"), button -> Minecraft.getInstance().gui.setScreen(parent))
                 .bounds(centerX - 50, height - 34, 100, 20).build());
     }
@@ -84,6 +86,12 @@ public final class ApiSettingsScreen extends Screen {
         } catch (IOException exception) {
             status = "Не удалось сохранить настройки.";
         }
+    }
+
+    private void useOpenRouter() {
+        endpointField.setValue("https://openrouter.ai/api/v1");
+        modelField.setValue("openrouter/auto");
+        status = "OpenRouter выбран. Добавь ключ OpenRouter и нажми «Сохранить».";
     }
 
     private void clearKey() {
