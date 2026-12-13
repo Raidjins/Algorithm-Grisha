@@ -15,8 +15,6 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
-import net.minecraft.world.entity.ai.goal.FollowOwnerGoal;
-import net.minecraft.world.entity.animal.feline.Cat;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -156,8 +154,6 @@ public final class NpcAgentManager {
                 finishTask(server, agent, false, "Поручение остановлено: Гриша остаётся на месте.");
             }
             grisha.getNavigation().stop();
-            grisha.setOrderedToSit(!following);
-            grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
             if (agent.steps.isEmpty()) {
                 agent.route = List.of();
                 agent.followTarget = null;
@@ -200,8 +196,8 @@ public final class NpcAgentManager {
             grisha.setPos(owner.getX() + 1.0, owner.getY(), owner.getZ() + 1.0);
             grisha.setYRot(owner.getYRot());
             grisha.setXRot(0.0F);
-            grisha.tame(owner);
-            grisha.setOrderedToSit(false);
+            grisha.setTame(true, false);
+            grisha.setOwner(owner);
             grisha.setPersistenceRequired();
             grisha.setCustomName(displayName);
             grisha.setCustomNameVisible(true);
@@ -211,7 +207,6 @@ public final class NpcAgentManager {
             }
         }
 
-        grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
         NpcAgent agent = new NpcAgent(ownerId, grisha.getId());
         AGENTS.put(ownerId, agent);
         tell(server, ownerId, "Гриша появился и будет следовать за тобой. Нажми I, чтобы открыть его окно.");
@@ -396,7 +391,8 @@ public final class NpcAgentManager {
         finishTask(server, agent, true, "Поручение выполнено.");
     }
 
-    private static void tickTask(MinecraftServer server, NpcAgent agent, ServerLevel level, Cat cat) {
+    private static void tickTask(
+            MinecraftServer server, NpcAgent agent, ServerLevel level, GrishaEntity cat) {
         if (agent.activity == Activity.WALKING) {
             BlockPos destination = agent.targetBlocks.get(agent.targetIndex);
             if (agent.routeIndex >= agent.route.size()) {
@@ -473,7 +469,7 @@ public final class NpcAgentManager {
     }
 
     private static void advanceGatherTarget(
-            MinecraftServer server, NpcAgent agent, ServerLevel level, Cat cat, boolean wood) {
+            MinecraftServer server, NpcAgent agent, ServerLevel level, GrishaEntity cat, boolean wood) {
         while (++agent.targetIndex < agent.targetBlocks.size()) {
             BlockPos next = agent.targetBlocks.get(agent.targetIndex);
             BlockState state = level.getBlockState(next);
@@ -501,7 +497,7 @@ public final class NpcAgentManager {
         beginNextStep(server, agent);
     }
 
-    private static boolean prepareGather(NpcAgent agent, ServerLevel level, Cat cat, boolean wood) {
+    private static boolean prepareGather(NpcAgent agent, ServerLevel level, GrishaEntity cat, boolean wood) {
         List<BlockPos> candidates = findResourceCandidates(level, cat.blockPosition(), wood);
         Set<BlockPos> visited = new HashSet<>();
         for (BlockPos candidate : candidates) {
@@ -691,7 +687,8 @@ public final class NpcAgentManager {
         return nearest;
     }
 
-    private static String craft(SimpleContainer inventory, ServerLevel level, Cat cat, String itemName) {
+    private static String craft(
+            SimpleContainer inventory, ServerLevel level, GrishaEntity cat, String itemName) {
         ItemStack output;
         Predicate<ItemStack> material;
         int materialCount;
@@ -773,7 +770,8 @@ public final class NpcAgentManager {
         return plank == null ? Items.AIR : plank;
     }
 
-    private static String placeBlock(SimpleContainer inventory, ServerLevel level, Cat cat, String itemName) {
+    private static String placeBlock(
+            SimpleContainer inventory, ServerLevel level, GrishaEntity cat, String itemName) {
         Identifier id;
         try {
             id = Identifier.parse(itemName);
