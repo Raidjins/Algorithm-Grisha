@@ -42,6 +42,8 @@ import java.util.function.Predicate;
 public final class NpcAgentManager {
     private static final int SEARCH_RADIUS = 80;
     private static final int MAX_TREE_BLOCKS = 512;
+    private static final double FOLLOW_SPEED = 1.35;
+    private static final double FOLLOW_STOP_DISTANCE_SQUARED = 6.25;
     private static final Map<UUID, NpcAgent> AGENTS = new HashMap<>();
     private static volatile ClientView clientView = ClientView.empty();
     private static MinecraftServer attachedServer;
@@ -156,10 +158,11 @@ public final class NpcAgentManager {
             grisha.getNavigation().stop();
             grisha.setOrderedToSit(!following);
             grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
-            if (following && agent.steps.isEmpty()) {
-                grisha.getGoalSelector().addGoal(6, new FollowOwnerGoal(grisha, 1.0, 10.0F, 5.0F));
+            if (agent.steps.isEmpty()) {
+                agent.route = List.of();
+                agent.followTarget = null;
+                agent.followRetryTicks = 0;
             }
-            agent.followGoalSuspended = !following || !agent.steps.isEmpty();
             agent.status = following ? "Иду за владельцем." : "Стою на месте.";
             tell(server, ownerId, following ? "Гриша снова следует за тобой." : "Гриша остановился на месте.");
         });
@@ -209,7 +212,6 @@ public final class NpcAgentManager {
         }
 
         grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
-        grisha.getGoalSelector().addGoal(6, new FollowOwnerGoal(grisha, 1.0, 10.0F, 5.0F));
         NpcAgent agent = new NpcAgent(ownerId, grisha.getId());
         AGENTS.put(ownerId, agent);
         tell(server, ownerId, "Гриша появился и будет следовать за тобой. Нажми I, чтобы открыть его окно.");
@@ -227,18 +229,57 @@ public final class NpcAgentManager {
                 agent.status = "Гриша не найден в загруженной области. Используй //ai spawn.";
                 continue;
             }
-            boolean suspendFollow = !agent.steps.isEmpty() || !agent.followOwner;
-            if (agent.followGoalSuspended != suspendFollow) {
-                if (suspendFollow) {
-                    grisha.removeAllGoals(goal -> goal instanceof FollowOwnerGoal);
-                } else {
-                    grisha.getGoalSelector().addGoal(6, new FollowOwnerGoal(grisha, 1.0, 10.0F, 5.0F));
-                }
-                agent.followGoalSuspended = suspendFollow;
-            }
             if (!agent.steps.isEmpty()) {
                 tickTask(server, agent, level, grisha);
+            } else if (agent.followOwner) {
+                tickFollow(agent, level, owner, grisha);
             }
+        }
+    }
+
+    private static void tickFollow(NpcAgent agent, ServerLevel level, ServerPlayer owner, GrishaEntity grisha) {
+        if (grisha.distanceToSqr(owner) <= FOLLOW_STOP_DISTANCE_SQUARED) {
+            grisha.getNavigation().stop();
+            agent.route = List.of();
+            agent.followTarget = null;
+            agent.followRetryTicks = 0;
+            agent.status = "Рядом с владельцем.";
+            return;
+        }
+
+        BlockPos target = owner.blockPosition();
+        boolean targetMoved = agent.followTarget == null || agent.followTarget.distSqr(target) >= 64.0;
+        boolean routeFinished = agent.route.isEmpty() || agent.routeIndex >= agent.route.size();
+        if (targetMoved || routeFinished) {
+            if (agent.followRetryTicks > 0) {
+                agent.followRetryTicks--;
+                return;
+            }
+            grisha.getNavigation().stop();
+            if (!setRoute(agent, level, grisha.blockPosition(), target, false)) {
+                agent.route = List.of();
+                agent.followTarget = target;
+                agent.followRetryTicks = 20;
+                agent.status = "Ищу безопасный маршрут к владельцу.";
+                return;
+            }
+            agent.followTarget = target;
+        }
+
+        if (agent.routeIndex >= agent.route.size()) {
+            return;
+        }
+        BlockPos waypoint = agent.route.get(agent.routeIndex);
+        double distance = grisha.position().distanceToSqr(Vec3.atCenterOf(waypoint));
+        if (distance < 1.0 && Math.abs(grisha.getY() - waypoint.getY()) < 1.25) {
+            agent.routeIndex++;
+            grisha.getNavigation().stop();
+            return;
+        }
+        if (grisha.getNavigation().isDone()) {
+            grisha.getNavigation().moveTo(
+                    waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5, FOLLOW_SPEED);
+            agent.status = "Бегу к владельцу по маршруту.";
         }
     }
 
@@ -870,6 +911,8 @@ public final class NpcAgentManager {
         agent.stepIndex = 0;
         agent.targetBlocks = List.of();
         agent.route = List.of();
+        agent.followTarget = null;
+        agent.followRetryTicks = 0;
         agent.status = message;
         tell(server, agent.ownerId, message);
     }
@@ -902,8 +945,9 @@ public final class NpcAgentManager {
         private Vec3 lastPosition;
         private Activity activity = Activity.IDLE;
         private String status = "Следую за владельцем.";
-        private boolean followGoalSuspended;
         private boolean followOwner = true;
+        private BlockPos followTarget;
+        private int followRetryTicks;
 
         private NpcAgent(UUID ownerId, int entityId) {
             this.ownerId = ownerId;

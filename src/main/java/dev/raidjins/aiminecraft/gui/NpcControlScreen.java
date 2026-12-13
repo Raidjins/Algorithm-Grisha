@@ -100,7 +100,7 @@ public final class NpcControlScreen extends Screen {
         int innerWidth = panelWidth - PANEL_MARGIN * 2;
         graphics.text(font, "Гриша", left, 10, 0xFFFFFFFF, true);
 
-        String health = String.format(Locale.ROOT, "Здоровье: %.1f / %.1f", view.health(), view.maxHealth());
+        String health = String.format(Locale.ROOT, "Здоровье: %.0f / %.0f HP", view.health(), view.maxHealth());
         graphics.text(font, health, left, 30, 0xFFF2F4F7, true);
         int barY = 44;
         graphics.fill(left, barY, left + innerWidth, barY + 7, 0xFF542D34);
@@ -120,10 +120,14 @@ public final class NpcControlScreen extends Screen {
 
         graphics.text(font, "Инвентарь", left, 110, 0xFFFFFFFF, true);
         renderInventory(graphics, view.inventory(), left, 124);
-        graphics.text(font, "Зажми ЛКМ на мире и двигай мышь,",
-                left, height - 133, 0xFFDCE3EA, true);
-        graphics.text(font, "чтобы облететь Гришу на 360°.",
-                left, height - 121, 0xFFDCE3EA, true);
+        if (cameraGrisha != null) {
+            String orbitHint = "ЛКМ + мышь — обзор на 360°";
+            int hintX = 12;
+            int hintY = height - 32;
+            int hintWidth = font.width(orbitHint);
+            graphics.fill(hintX, hintY, hintX + hintWidth + 12, hintY + 22, 0xB010141A);
+            graphics.text(font, orbitHint, hintX + 6, hintY + 7, 0xFFFFFFFF, true);
+        }
         if (cameraGrisha == null) {
             graphics.text(font, "//ai spawn", left, 96, 0xFFFFD86B, true);
         }
@@ -169,6 +173,12 @@ public final class NpcControlScreen extends Screen {
     }
 
     @Override
+    public void tick() {
+        super.tick();
+        applyOrbitRotation();
+    }
+
+    @Override
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
     }
 
@@ -203,6 +213,8 @@ public final class NpcControlScreen extends Screen {
         previousGrishaHeadYaw = grisha.yHeadRot;
         orbitYaw = previousGrishaYaw;
         orbitPitch = 0.0F;
+        GrishaRenderer.beginOrbitPreview(
+                grisha, previousGrishaBodyYaw, previousGrishaHeadYaw, previousGrishaPitch);
         client.options.setCameraType(CameraType.THIRD_PERSON_BACK);
         client.setCameraEntity(grisha);
         applyOrbitRotation();
@@ -223,6 +235,7 @@ public final class NpcControlScreen extends Screen {
             return;
         }
         Minecraft client = Minecraft.getInstance();
+        GrishaRenderer.endOrbitPreview(cameraGrisha);
         cameraGrisha.setYRot(previousGrishaYaw);
         cameraGrisha.setYHeadRot(previousGrishaHeadYaw);
         cameraGrisha.setYBodyRot(previousGrishaBodyYaw);
