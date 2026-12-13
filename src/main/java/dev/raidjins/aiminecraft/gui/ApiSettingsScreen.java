@@ -44,7 +44,7 @@ public final class ApiSettingsScreen extends Screen {
         apiKeyField = new EditBox(font, left, 148, fieldWidth, 20, Component.literal("API-ключ"));
         apiKeyField.setMaxLength(2048);
         apiKeyField.setHint(Component.literal("Вставь API-ключ"));
-        apiKeyField.setFormatter((text, cursor) ->
+        apiKeyField.addFormatter((text, cursor) ->
                 FormattedCharSequence.forward("*".repeat(text.length()), Style.EMPTY));
         addRenderableWidget(apiKeyField);
 

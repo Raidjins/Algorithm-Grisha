@@ -73,8 +73,8 @@ public final class AiMinecraftClient implements ClientModInitializer {
         }
 
         if (!client.hasSingleplayerServer()) {
-            client.player.displayClientMessage(
-                    Component.literal("AI-команды доступны только в одиночном мире."), false);
+            client.player.sendSystemMessage(
+                    Component.literal("AI-команды доступны только в одиночном мире."));
             return;
         }
 
@@ -94,36 +94,37 @@ public final class AiMinecraftClient implements ClientModInitializer {
             if (WoodGatheringTask.isActive()) {
                 WoodGatheringTask.stop(client, "Задача остановлена.");
             } else if (wasPlanning) {
-                client.player.displayClientMessage(Component.literal("Ожидание ответа ИИ остановлено."), false);
+                client.player.sendSystemMessage(Component.literal("Ожидание ответа ИИ остановлено."));
             } else {
-                client.player.displayClientMessage(Component.literal("Нет активной задачи."), false);
+                client.player.sendSystemMessage(Component.literal("Нет активной задачи."));
             }
             return;
         }
 
         if (command.equalsIgnoreCase("status")) {
-            client.player.displayClientMessage(Component.literal(WoodGatheringTask.getStatus()), false);
+            client.player.sendSystemMessage(Component.literal(WoodGatheringTask.getStatus()));
             return;
         }
 
         if (command.isBlank()) {
-            client.player.displayClientMessage(
-                    Component.literal("Использование: //ai <задача>, //ai status или //ai stop"), false);
+            client.player.sendSystemMessage(
+                    Component.literal("Использование: //ai <задача>, //ai status или //ai stop"));
             return;
         }
 
         if (WoodGatheringTask.isActive() || planningTask) {
-            client.player.displayClientMessage(Component.literal("Дождись завершения текущей задачи или останови её: //ai stop"), false);
+            client.player.sendSystemMessage(
+                    Component.literal("Дождись завершения текущей задачи или останови её: //ai stop"));
             return;
         }
 
         if (ApiConfig.getApiKey().isBlank()) {
-            client.player.displayClientMessage(
-                    Component.literal("Сначала укажи API-ключ в кнопке AI API главного меню."), false);
+            client.player.sendSystemMessage(
+                    Component.literal("Сначала укажи API-ключ в кнопке AI API главного меню."));
             return;
         }
 
-        client.player.displayClientMessage(Component.literal("ИИ анализирует задачу..."), false);
+        client.player.sendSystemMessage(Component.literal("ИИ анализирует задачу..."));
         planningTask = true;
         planningLevel = client.level;
         long requestId = ++planningRequestId;
@@ -139,13 +140,13 @@ public final class AiMinecraftClient implements ClientModInitializer {
             }
             if (error != null) {
                 LOGGER.warn("AI task planning failed", error);
-                client.player.displayClientMessage(
-                        Component.literal("Не удалось получить план от ИИ. Проверь API и настройки."), false);
+                client.player.sendSystemMessage(
+                        Component.literal("Не удалось получить план от ИИ. Проверь API и настройки."));
                 return;
             }
             if (!plan.gatherWood()) {
-                client.player.displayClientMessage(
-                        Component.literal("Пока поддерживается только задача добычи дерева."), false);
+                client.player.sendSystemMessage(
+                        Component.literal("Пока поддерживается только задача добычи дерева."));
                 return;
             }
             WoodGatheringTask.start(client);

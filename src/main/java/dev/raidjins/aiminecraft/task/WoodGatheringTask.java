@@ -143,8 +143,8 @@ public final class WoodGatheringTask {
     private static BlockPos findNearestLog(Level level, BlockPos center) {
         BlockPos nearest = null;
         double nearestDistance = Double.MAX_VALUE;
-        int minY = Math.max(level.getMinBuildHeight(), center.getY() - 6);
-        int maxY = Math.min(level.getMaxBuildHeight() - 1, center.getY() + 18);
+        int minY = Math.max(level.getMinY(), center.getY() - 6);
+        int maxY = Math.min(level.getMaxY() - 1, center.getY() + 18);
 
         for (int x = center.getX() - SEARCH_RADIUS; x <= center.getX() + SEARCH_RADIUS; x++) {
             for (int z = center.getZ() - SEARCH_RADIUS; z <= center.getZ() + SEARCH_RADIUS; z++) {
@@ -211,7 +211,7 @@ public final class WoodGatheringTask {
 
     private static void tell(Minecraft client, String message) {
         if (client.player != null) {
-            client.player.displayClientMessage(Component.literal(message), false);
+            client.player.sendSystemMessage(Component.literal(message));
         }
     }
 }
