@@ -15,9 +15,9 @@ import java.util.PriorityQueue;
 import java.util.Set;
 
 final class TreePathfinder {
-    private static final int HORIZONTAL_LIMIT = 64;
-    private static final int VERTICAL_LIMIT = 16;
-    private static final int NODE_LIMIT = 50000;
+    private static final int HORIZONTAL_LIMIT = 96;
+    private static final int VERTICAL_LIMIT = 32;
+    private static final int NODE_LIMIT = 100000;
 
     private TreePathfinder() {
     }
@@ -107,12 +107,12 @@ final class TreePathfinder {
                     continue;
                 }
                 boolean diagonal = dx != 0 && dz != 0;
-                for (int dy = -1; dy <= 1; dy++) {
+                for (int dy = -2; dy <= 2; dy++) {
                     int cost = diagonal ? 14 : 10;
                     if (dy > 0) {
-                        cost += 10;
+                        cost += dy * 12;
                     } else if (dy < 0) {
-                        cost += 2;
+                        cost += dy * -2;
                     }
                     result.add(new Move(position.offset(dx, dy, dz), cost));
                 }
@@ -127,6 +127,15 @@ final class TreePathfinder {
             BlockPos zCorner = new BlockPos(from.getX(), from.getY(), to.getZ());
             if (!isPassable(level, xCorner) || !isPassable(level, zCorner)) {
                 return false;
+            }
+        }
+        int fall = from.getY() - to.getY();
+        if (fall > 1) {
+            for (int y = to.getY() + 1; y < from.getY(); y++) {
+                BlockPos between = new BlockPos(to.getX(), y, to.getZ());
+                if (!isPassable(level, between)) {
+                    return false;
+                }
             }
         }
         return isSafeFloor(level, to.below());
@@ -144,6 +153,10 @@ final class TreePathfinder {
         }
         BlockState state = level.getBlockState(floor);
         return state.getFluidState().isEmpty()
+                && !state.is(net.minecraft.world.level.block.Blocks.WATER)
+                && !state.is(net.minecraft.world.level.block.Blocks.LAVA)
+                && !state.is(net.minecraft.world.level.block.Blocks.FIRE)
+                && !state.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW)
                 && !state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
                 && !state.is(net.minecraft.world.level.block.Blocks.CAMPFIRE)
                 && !state.is(net.minecraft.world.level.block.Blocks.SOUL_CAMPFIRE)

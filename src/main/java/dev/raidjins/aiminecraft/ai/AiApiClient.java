@@ -23,11 +23,15 @@ public final class AiApiClient {
     public static CompletableFuture<AiPlan> plan(String userCommand) {
         String systemPrompt = """
                 Classify a Minecraft single-player task and return only JSON with string fields "action" and "item".
-                Allowed actions: "gather_wood", "gather_stone", "open_inventory", "craft", "unsupported".
+                Allowed actions: "gather_wood", "gather_stone", "open_inventory", "craft", "place_block", "unsupported".
                 Use "gather_wood" for collecting a tree log; "gather_stone" for mining stone or deepslate.
                 Use "open_inventory" only when asked to open the inventory.
                 For crafting, use action "craft" and item exactly one of:
                 "planks", "sticks", "crafting_table", "wooden_pickaxe", "stone_pickaxe".
+                For placing a block, use action "place_block" and item exactly one of:
+                "dirt", "cobblestone", "stone", "oak_planks", "spruce_planks",
+                "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks",
+                "crafting_table", "oak_log".
                 For actions other than "craft", set item to an empty string.
                 Never return code, commands, explanations, or instructions.
                 """;
@@ -114,6 +118,12 @@ public final class AiApiClient {
             case "gather_wood", "gather_stone", "open_inventory", "unsupported" -> true;
             case "craft" -> switch (item) {
                 case "planks", "sticks", "crafting_table", "wooden_pickaxe", "stone_pickaxe" -> true;
+                default -> false;
+            };
+            case "place_block" -> switch (item) {
+                case "dirt", "cobblestone", "stone", "oak_planks", "spruce_planks",
+                        "birch_planks", "jungle_planks", "acacia_planks", "dark_oak_planks",
+                        "crafting_table", "oak_log" -> true;
                 default -> false;
             };
             default -> false;

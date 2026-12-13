@@ -4,6 +4,7 @@ import dev.raidjins.aiminecraft.config.ApiConfig;
 import dev.raidjins.aiminecraft.gui.ApiSettingsScreen;
 import dev.raidjins.aiminecraft.ai.AiApiClient;
 import dev.raidjins.aiminecraft.task.InventoryCraftingTask;
+import dev.raidjins.aiminecraft.task.BlockPlacementTask;
 import dev.raidjins.aiminecraft.task.ResourceGatheringTask;
 import dev.raidjins.aiminecraft.task.ResourceGatheringTask.ResourceKind;
 import net.fabricmc.api.ClientModInitializer;
@@ -67,6 +68,7 @@ public final class AiMinecraftClient implements ClientModInitializer {
             }
             ResourceGatheringTask.tick(client);
             InventoryCraftingTask.tick(client);
+            BlockPlacementTask.tick(client);
         });
     }
 
@@ -95,9 +97,11 @@ public final class AiMinecraftClient implements ClientModInitializer {
             boolean wasPlanning = planningTask;
             planningTask = false;
             planningRequestId++;
-            if (ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive()) {
+            if (ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive()
+                    || BlockPlacementTask.isActive()) {
                 ResourceGatheringTask.stop(client, "Задача остановлена.");
                 InventoryCraftingTask.stop(client, "Крафт остановлен.");
+                BlockPlacementTask.stop(client, "Размещение блока остановлено.");
             } else if (wasPlanning) {
                 client.player.sendSystemMessage(Component.literal("Ожидание ответа ИИ остановлено."));
             } else {
@@ -109,7 +113,9 @@ public final class AiMinecraftClient implements ClientModInitializer {
         if (command.equalsIgnoreCase("status")) {
             String status = ResourceGatheringTask.isActive()
                     ? ResourceGatheringTask.getStatus()
-                    : InventoryCraftingTask.getStatus();
+                    : BlockPlacementTask.isActive()
+                            ? BlockPlacementTask.getStatus()
+                            : InventoryCraftingTask.getStatus();
             client.player.sendSystemMessage(Component.literal(status));
             return;
         }
@@ -120,7 +126,8 @@ public final class AiMinecraftClient implements ClientModInitializer {
             return;
         }
 
-        if (ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive() || planningTask) {
+        if (ResourceGatheringTask.isActive() || InventoryCraftingTask.isActive()
+                || BlockPlacementTask.isActive() || planningTask) {
             client.player.sendSystemMessage(
                     Component.literal("Дождись завершения текущей задачи или останови её: //ai stop"));
             return;
@@ -160,6 +167,7 @@ public final class AiMinecraftClient implements ClientModInitializer {
                     client.player.sendSystemMessage(Component.literal("Открыл инвентарь."));
                 }
                 case "craft" -> InventoryCraftingTask.start(client, plan.item());
+                case "place_block" -> BlockPlacementTask.start(client, plan.item());
                 default -> client.player.sendSystemMessage(
                         Component.literal("Эта задача пока не поддерживается."));
             }
