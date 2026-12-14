@@ -54,6 +54,12 @@ public final class GrishaRenderer extends MobRenderer<GrishaEntity, AvatarRender
             state.xRot = orbitPitch;
         }
         state.isCrouching = entity.isCrouching();
+        state.showHat = true;
+        state.showJacket = true;
+        state.showLeftPants = true;
+        state.showRightPants = true;
+        state.showLeftSleeve = true;
+        state.showRightSleeve = true;
         state.walkAnimationPos = entity.walkAnimation.position(partialTick);
         state.walkAnimationSpeed = entity.walkAnimation.speed(partialTick);
     }
