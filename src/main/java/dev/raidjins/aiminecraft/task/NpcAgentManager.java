@@ -108,6 +108,14 @@ public final class NpcAgentManager {
                 tell(server, ownerId, "NPC уже выполняет поручение. Останови его перед новым.");
                 return;
             }
+            ServerPlayer owner = server.getPlayerList().getPlayer(ownerId);
+            Entity entity = owner == null ? null : owner.level().getEntity(agent.entityId);
+            if (entity instanceof GrishaEntity grisha) {
+                grisha.getNavigation().stop();
+            }
+            agent.followOwner = false;
+            agent.comeToOwner = false;
+            agent.followRetryTicks = 0;
             agent.manualRouteActive = false;
             agent.manualTarget = null;
             agent.route = List.of();
@@ -220,7 +228,7 @@ public final class NpcAgentManager {
                 agent.manualRouteActive = false;
                 agent.status = "Уже нахожусь у указанного блока.";
             } else {
-                startRouteNavigation(agent, grisha, 1.5);
+                startWaypointNavigation(agent, grisha, 1.5);
             }
             tell(server, ownerId, agent.status);
         });
@@ -386,7 +394,9 @@ public final class NpcAgentManager {
                 agent.routeIndex++;
                 if (agent.routeIndex < agent.route.size()) {
                     grisha.getNavigation().stop();
-                    startRouteNavigation(agent, grisha, 1.5);
+                    BlockPos nextWaypoint = agent.route.get(agent.routeIndex);
+                    jumpForWaypoint(grisha, nextWaypoint);
+                    startWaypointNavigation(agent, grisha, 1.5);
                     return;
                 }
             }
@@ -416,9 +426,14 @@ public final class NpcAgentManager {
             agent.stuckTicks = 0;
             agent.lastPosition = null;
             routeGoal = agent.route.get(agent.routeIndex);
+            jumpForWaypoint(grisha, routeGoal);
+            startWaypointNavigation(agent, grisha, 1.5);
+            return;
         }
         jumpForWaypoint(grisha, routeGoal);
-        startRouteNavigation(agent, grisha, 1.5);
+        if (grisha.getNavigation().isDone()) {
+            startWaypointNavigation(agent, grisha, 1.5);
+        }
     }
 
     private static boolean pickupNearbyItems(NpcAgent agent, ServerLevel level, GrishaEntity grisha) {
@@ -529,10 +544,17 @@ public final class NpcAgentManager {
             agent.fallbackNavigation = true;
         }
         if (agent.routeIndex < agent.route.size()) {
-            BlockPos waypoint = agent.route.get(agent.routeIndex);
-            grisha.getNavigation().moveTo(
-                    waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5, speed);
+            startWaypointNavigation(agent, grisha, speed);
         }
+    }
+
+    private static boolean startWaypointNavigation(NpcAgent agent, GrishaEntity grisha, double speed) {
+        if (agent.routeIndex >= agent.route.size()) {
+            return false;
+        }
+        BlockPos waypoint = agent.route.get(agent.routeIndex);
+        return grisha.getNavigation().moveTo(
+                waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5, speed);
     }
 
     private static void updateClientView(Minecraft client, MinecraftServer server, UUID ownerId) {
@@ -677,6 +699,11 @@ public final class NpcAgentManager {
                 agent.stuckTicks = 0;
                 agent.lastPosition = cat.position();
                 cat.getNavigation().stop();
+                if (agent.fallbackNavigation && agent.routeIndex < agent.route.size()) {
+                    BlockPos nextWaypoint = agent.route.get(agent.routeIndex);
+                    jumpForWaypoint(cat, nextWaypoint);
+                    startWaypointNavigation(agent, cat, 1.4);
+                }
                 return;
             }
             if (agent.lastPosition != null && cat.position().distanceToSqr(agent.lastPosition) < 0.0025) {
@@ -695,7 +722,11 @@ public final class NpcAgentManager {
             }
             jumpForWaypoint(cat, routeGoal);
             if (cat.getNavigation().isDone()) {
-                startRouteNavigation(agent, cat, 1.4);
+                if (agent.fallbackNavigation) {
+                    startWaypointNavigation(agent, cat, 1.4);
+                } else {
+                    startRouteNavigation(agent, cat, 1.4);
+                }
             }
             return;
         }
