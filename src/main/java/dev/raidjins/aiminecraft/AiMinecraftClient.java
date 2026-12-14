@@ -136,6 +136,13 @@ public final class AiMinecraftClient implements ClientModInitializer {
             return;
         }
 
+        if (command.equalsIgnoreCase("come") || command.equalsIgnoreCase("ко мне")
+                || command.equalsIgnoreCase("иди ко мне") || command.equalsIgnoreCase("приди ко мне")
+                || command.equalsIgnoreCase("npc come")) {
+            NpcAgentManager.comeToOwner(client);
+            return;
+        }
+
         if (command.equalsIgnoreCase("stop")) {
             boolean wasPlanning = planningTask;
             boolean wasSequencing = !plannedSteps.isEmpty();
@@ -179,7 +186,7 @@ public final class AiMinecraftClient implements ClientModInitializer {
         if (command.isBlank()) {
             client.player.sendSystemMessage(
                     Component.literal("Использование: //ai <задача>, //ai spawn, //ai npc stay/follow, "
-                            + "//ai status или //ai stop"));
+                            + "//ai иди ко мне, //ai status или //ai stop"));
             return;
         }
 
