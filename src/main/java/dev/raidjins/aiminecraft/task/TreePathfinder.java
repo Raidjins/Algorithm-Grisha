@@ -7,7 +7,6 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +17,7 @@ final class TreePathfinder {
     private static final int HORIZONTAL_LIMIT = 96;
     private static final int VERTICAL_LIMIT = 32;
     private static final int NODE_LIMIT = 100000;
+    private static final double HEURISTIC_WEIGHT = 1.5;
 
     private TreePathfinder() {
     }
@@ -66,16 +66,17 @@ final class TreePathfinder {
         }
 
         Map<BlockPos, Integer> costs = new HashMap<>();
-        Map<BlockPos, BlockPos> previous = new HashMap<>();
-        Set<BlockPos> visited = new HashSet<>();
-        PriorityQueue<QueueNode> frontier = new PriorityQueue<>(Comparator.comparingInt(QueueNode::score));
+        Map<BlockPos, PreviousMove> previous = new HashMap<>();
+        PriorityQueue<QueueNode> frontier = new PriorityQueue<>(Comparator.comparingDouble(QueueNode::score));
         costs.put(walkableStart, 0);
-        frontier.add(new QueueNode(walkableStart, heuristic(walkableStart, goals)));
+        frontier.add(new QueueNode(walkableStart,
+                HEURISTIC_WEIGHT * heuristic(walkableStart, goals), 0));
 
         int expanded = 0;
         while (!frontier.isEmpty() && expanded < NODE_LIMIT) {
-            BlockPos current = frontier.remove().position();
-            if (!visited.add(current)) {
+            QueueNode currentNode = frontier.remove();
+            BlockPos current = currentNode.position();
+            if (currentNode.pathCost() != costs.getOrDefault(current, Integer.MAX_VALUE)) {
                 continue;
             }
             expanded++;
@@ -95,8 +96,9 @@ final class TreePathfinder {
                     continue;
                 }
                 costs.put(neighbor, newCost);
-                previous.put(neighbor, current);
-                frontier.add(new QueueNode(neighbor, newCost + heuristic(neighbor, goals)));
+                previous.put(neighbor, new PreviousMove(current, move.action()));
+                frontier.add(new QueueNode(neighbor,
+                        newCost + HEURISTIC_WEIGHT * heuristic(neighbor, goals), newCost));
             }
         }
         return List.of();
@@ -130,13 +132,13 @@ final class TreePathfinder {
                 }
                 boolean diagonal = dx != 0 && dz != 0;
                 for (int dy = -2; dy <= 1; dy++) {
-                    int cost = diagonal ? 14 : 10;
-                    if (dy > 0) {
-                        cost += dy * 12;
-                    } else if (dy < 0) {
-                        cost += -dy * 6;
-                    }
-                    result.add(new Move(position.offset(dx, dy, dz), cost));
+                    MoveAction action = dy > 0 ? MoveAction.JUMP : dy < 0 ? MoveAction.DROP : MoveAction.WALK;
+                    int cost = (diagonal ? 14 : 10) + switch (action) {
+                        case WALK -> 0;
+                        case JUMP -> 18 + dy * 12;
+                        case DROP -> 6 + -dy * 8;
+                    };
+                    result.add(new Move(position.offset(dx, dy, dz), action, cost));
                 }
             }
         }
@@ -222,22 +224,31 @@ final class TreePathfinder {
                 .orElse(Integer.MAX_VALUE);
     }
 
-    private static List<BlockPos> reconstruct(Map<BlockPos, BlockPos> previous, BlockPos target) {
+    private static List<BlockPos> reconstruct(Map<BlockPos, PreviousMove> previous, BlockPos target) {
         List<BlockPos> path = new ArrayList<>();
         BlockPos current = target;
         path.add(current);
         while (previous.containsKey(current)) {
-            current = previous.get(current);
+            current = previous.get(current).from();
             path.add(current);
         }
         java.util.Collections.reverse(path);
         return path;
     }
 
-    private record QueueNode(BlockPos position, int score) {
+    private record QueueNode(BlockPos position, double score, int pathCost) {
     }
 
-    private record Move(BlockPos position, int cost) {
+    private record Move(BlockPos position, MoveAction action, int cost) {
+    }
+
+    private record PreviousMove(BlockPos from, MoveAction action) {
+    }
+
+    private enum MoveAction {
+        WALK,
+        JUMP,
+        DROP
     }
 
     private static boolean withinReach(BlockPos first, BlockPos second) {

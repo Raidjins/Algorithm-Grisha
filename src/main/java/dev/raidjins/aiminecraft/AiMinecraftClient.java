@@ -20,6 +20,7 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -27,6 +28,9 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.world.InteractionResult;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,6 +86,17 @@ public final class AiMinecraftClient implements ClientModInitializer {
             return false;
         });
 
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            if (!NpcAgentManager.isPathStick(player.getItemInHand(hand))) {
+                return InteractionResult.PASS;
+            }
+            if (world.isClientSide() && player == Minecraft.getInstance().player
+                    && Minecraft.getInstance().hasSingleplayerServer()) {
+                NpcAgentManager.navigateToBlock(Minecraft.getInstance(), hitResult.getBlockPos());
+            }
+            return InteractionResult.SUCCESS;
+        });
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (planningTask && (client.player == null || client.level != planningLevel)) {
                 planningTask = false;
@@ -93,6 +108,7 @@ public final class AiMinecraftClient implements ClientModInitializer {
             StructureNavigationTask.tick(client);
             advancePlan(client);
             NpcAgentManager.tick(client);
+            renderRouteMarkers(client);
             if (npcScreenKey.consumeClick() && client.player != null
                     && client.gui.screen() == null && client.hasSingleplayerServer()) {
                 client.gui.setScreen(new NpcControlScreen());
@@ -123,6 +139,16 @@ public final class AiMinecraftClient implements ClientModInitializer {
 
         if (command.equalsIgnoreCase("spawn")) {
             NpcAgentManager.spawn(client);
+            return;
+        }
+
+        if (command.equalsIgnoreCase("stick")) {
+            NpcAgentManager.givePathStick(client);
+            return;
+        }
+
+        if (command.equalsIgnoreCase("npc stop")) {
+            NpcAgentManager.stop(client);
             return;
         }
 
@@ -186,7 +212,7 @@ public final class AiMinecraftClient implements ClientModInitializer {
         if (command.isBlank()) {
             client.player.sendSystemMessage(
                     Component.literal("Использование: //ai <задача>, //ai spawn, //ai npc stay/follow, "
-                            + "//ai иди ко мне, //ai status или //ai stop"));
+                            + "//ai npc stop, //ai stick, //ai иди ко мне, //ai status или //ai stop"));
             return;
         }
 
@@ -316,5 +342,22 @@ public final class AiMinecraftClient implements ClientModInitializer {
             case "go_to_structure" -> StructureNavigationTask.completedSuccessfully();
             default -> false;
         };
+    }
+
+    private static void renderRouteMarkers(Minecraft client) {
+        if (client.level == null || client.player == null || client.player.tickCount % 4 != 0) {
+            return;
+        }
+        List<BlockPos> route = NpcAgentManager.getClientView().route();
+        int stride = Math.max(1, route.size() / 48);
+        for (int index = 0; index < route.size(); index += stride) {
+            BlockPos waypoint = route.get(index);
+            if (client.player.distanceToSqr(waypoint.getX() + 0.5, waypoint.getY() + 0.2,
+                    waypoint.getZ() + 0.5) <= 64 * 64) {
+                client.level.addParticle(ParticleTypes.END_ROD,
+                        waypoint.getX() + 0.5, waypoint.getY() + 0.15, waypoint.getZ() + 0.5,
+                        0.0, 0.015, 0.0);
+            }
+        }
     }
 }
