@@ -15,6 +15,7 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -42,6 +43,7 @@ public final class NpcAgentManager {
     private static final int MAX_TREE_BLOCKS = 512;
     private static final double FOLLOW_SPEED = 1.35;
     private static final double FOLLOW_STOP_DISTANCE_SQUARED = 6.25;
+    private static final double ITEM_PICKUP_RADIUS_SQUARED = 6.25;
     private static final Map<UUID, NpcAgent> AGENTS = new HashMap<>();
     private static volatile ClientView clientView = ClientView.empty();
     private static MinecraftServer attachedServer;
@@ -224,12 +226,45 @@ public final class NpcAgentManager {
                 agent.status = "Гриша не найден в загруженной области. Используй //ai spawn.";
                 continue;
             }
-            if (!agent.steps.isEmpty()) {
+            boolean taskWasActive = !agent.steps.isEmpty();
+            if (taskWasActive) {
                 tickTask(server, agent, level, grisha);
             } else if (agent.followOwner) {
                 tickFollow(agent, level, owner, grisha);
             }
+            if (pickupNearbyItems(agent, level, grisha) && !taskWasActive && agent.steps.isEmpty()) {
+                agent.status = "Подобрал предметы рядом.";
+            }
         }
+    }
+
+    private static boolean pickupNearbyItems(NpcAgent agent, ServerLevel level, GrishaEntity grisha) {
+        boolean pickedUpAny = false;
+        AABB searchArea = grisha.getBoundingBox().inflate(2.5);
+        List<ItemEntity> nearbyItems = level.getEntitiesOfClass(ItemEntity.class, searchArea,
+                item -> item.isAlive() && !item.hasPickUpDelay()
+                        && item.position().distanceToSqr(grisha.position()) <= ITEM_PICKUP_RADIUS_SQUARED);
+        nearbyItems.sort(Comparator.comparingDouble(item -> grisha.distanceToSqr(item)));
+
+        for (ItemEntity itemEntity : nearbyItems) {
+            ItemStack droppedStack = itemEntity.getItem();
+            if (droppedStack.isEmpty()) {
+                continue;
+            }
+            int originalCount = droppedStack.getCount();
+            ItemStack remaining = agent.inventory.addItem(droppedStack.copy());
+            int pickedUpCount = originalCount - remaining.getCount();
+            if (pickedUpCount == 0) {
+                continue;
+            }
+            pickedUpAny = true;
+            if (remaining.isEmpty()) {
+                itemEntity.discard();
+            } else {
+                itemEntity.setItem(remaining);
+            }
+        }
+        return pickedUpAny;
     }
 
     private static void tickFollow(NpcAgent agent, ServerLevel level, ServerPlayer owner, GrishaEntity grisha) {
