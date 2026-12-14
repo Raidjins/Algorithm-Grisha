@@ -220,7 +220,7 @@ public final class NpcAgentManager {
                 agent.manualRouteActive = false;
                 agent.status = "Уже нахожусь у указанного блока.";
             } else {
-                startRouteNavigation(agent, grisha, 1.25);
+                startRouteNavigation(agent, grisha, 1.5);
             }
             tell(server, ownerId, agent.status);
         });
@@ -386,7 +386,7 @@ public final class NpcAgentManager {
                 agent.routeIndex++;
                 if (agent.routeIndex < agent.route.size()) {
                     grisha.getNavigation().stop();
-                    startRouteNavigation(agent, grisha, 1.25);
+                    startRouteNavigation(agent, grisha, 1.5);
                     return;
                 }
             }
@@ -415,8 +415,10 @@ public final class NpcAgentManager {
             agent.fallbackNavigation = true;
             agent.stuckTicks = 0;
             agent.lastPosition = null;
+            routeGoal = agent.route.get(agent.routeIndex);
         }
-        startRouteNavigation(agent, grisha, 1.25);
+        jumpForWaypoint(grisha, routeGoal);
+        startRouteNavigation(agent, grisha, 1.5);
     }
 
     private static boolean pickupNearbyItems(NpcAgent agent, ServerLevel level, GrishaEntity grisha) {
@@ -495,8 +497,20 @@ public final class NpcAgentManager {
     }
 
     private static boolean reachedRouteGoal(GrishaEntity grisha, BlockPos goal) {
-        return grisha.position().distanceToSqr(Vec3.atCenterOf(goal)) < 1.0
-                && Math.abs(grisha.getY() - goal.getY()) < 1.25;
+        double dx = grisha.getX() - (goal.getX() + 0.5);
+        double dz = grisha.getZ() - (goal.getZ() + 0.5);
+        return dx * dx + dz * dz < 0.36
+                && Math.abs(grisha.getY() - goal.getY()) < 0.75;
+    }
+
+    private static void jumpForWaypoint(GrishaEntity grisha, BlockPos waypoint) {
+        double dx = grisha.getX() - (waypoint.getX() + 0.5);
+        double dz = grisha.getZ() - (waypoint.getZ() + 0.5);
+        if (waypoint.getY() > grisha.blockPosition().getY()
+                && dx * dx + dz * dz <= 2.25
+                && grisha.onGround()) {
+            grisha.getJumpControl().jump();
+        }
     }
 
     private static void startRouteNavigation(NpcAgent agent, GrishaEntity grisha, double speed) {
@@ -679,8 +693,9 @@ public final class NpcAgentManager {
                 }
                 return;
             }
+            jumpForWaypoint(cat, routeGoal);
             if (cat.getNavigation().isDone()) {
-                startRouteNavigation(agent, cat, 1.15);
+                startRouteNavigation(agent, cat, 1.4);
             }
             return;
         }
