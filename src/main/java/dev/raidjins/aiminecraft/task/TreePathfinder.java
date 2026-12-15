@@ -164,8 +164,7 @@ final class TreePathfinder {
                 }
                 int horizontalCost = (int) Math.ceil(Math.sqrt(distanceSquared) * 10);
                 for (int dy = -1; dy <= 1; dy++) {
-                    int extraDistanceCost = Math.max(0, distanceSquared - 4) * 20;
-                    int cost = horizontalCost + 30 + extraDistanceCost + Math.abs(dy) * 15;
+                    int cost = horizontalCost + 30 + Math.abs(dy) * 15;
                     result.add(new Move(position.offset(dx, dy, dz), MoveAction.PARKOUR_JUMP, cost));
                 }
             }
@@ -208,24 +207,16 @@ final class TreePathfinder {
             return false;
         }
 
-        int samples = (int) Math.ceil(horizontalDistance * 8);
-        double[][] bodySamples = {
-                {0.0, 0.0}, {0.28, 0.0}, {-0.28, 0.0}, {0.0, 0.28}, {0.0, -0.28},
-                {0.2, 0.2}, {0.2, -0.2}, {-0.2, 0.2}, {-0.2, -0.2}
-        };
+        int samples = (int) Math.ceil(horizontalDistance * 4);
         for (int sample = 1; sample < samples; sample++) {
             double progress = sample / (double) samples;
             double x = from.getX() + 0.5 + dx * progress;
             double z = from.getZ() + 0.5 + dz * progress;
             double y = from.getY() + (to.getY() - from.getY()) * progress
                     + JUMP_ARC_HEIGHT * 4 * progress * (1 - progress);
-            for (double[] offset : bodySamples) {
-                BlockPos feet = new BlockPos(
-                        (int) Math.floor(x + offset[0]), (int) Math.floor(y),
-                        (int) Math.floor(z + offset[1]));
-                if (!isPassable(level, feet)) {
-                    return false;
-                }
+            BlockPos feet = new BlockPos((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+            if (!isPassable(level, feet)) {
+                return false;
             }
         }
         return isSafeFloor(level, to.below());
