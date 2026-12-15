@@ -19,6 +19,8 @@ final class TreePathfinder {
     private static final int VERTICAL_LIMIT = 32;
     private static final int NODE_LIMIT = 100000;
     private static final double HEURISTIC_WEIGHT = 1.5;
+    private static final int MAX_JUMP_DISTANCE = 3;
+    private static final double JUMP_ARC_HEIGHT = 1.25;
 
     private TreePathfinder() {
     }
@@ -71,7 +73,7 @@ final class TreePathfinder {
             return List.of();
         }
         if (goals.contains(walkableStart)) {
-            return List.of(new PathStep(walkableStart, MoveAction.START));
+            return List.of(new PathStep(walkableStart, MoveAction.START, walkableStart));
         }
 
         Map<BlockPos, Integer> costs = new HashMap<>();
@@ -97,7 +99,7 @@ final class TreePathfinder {
                 BlockPos neighbor = move.position();
                 if (!withinBounds(walkableStart, neighbor)
                         || !isStandable(level, neighbor)
-                        || !canMove(level, current, neighbor)) {
+                        || !canMove(level, current, move)) {
                     continue;
                 }
                 int newCost = costs.get(current) + move.cost();
@@ -133,7 +135,7 @@ final class TreePathfinder {
     }
 
     private static List<Move> neighbors(BlockPos position) {
-        List<Move> result = new ArrayList<>(32);
+        List<Move> result = new ArrayList<>(96);
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 if (dx == 0 && dz == 0) {
@@ -147,15 +149,34 @@ final class TreePathfinder {
                         case WALK -> 0;
                         case JUMP -> 18 + dy * 12;
                         case DROP -> 6 + -dy * 8;
+                        case PARKOUR_JUMP -> 30;
                     };
                     result.add(new Move(position.offset(dx, dy, dz), action, cost));
+                }
+            }
+        }
+        int maxJumpDistanceSquared = MAX_JUMP_DISTANCE * MAX_JUMP_DISTANCE;
+        for (int dx = -MAX_JUMP_DISTANCE; dx <= MAX_JUMP_DISTANCE; dx++) {
+            for (int dz = -MAX_JUMP_DISTANCE; dz <= MAX_JUMP_DISTANCE; dz++) {
+                int distanceSquared = dx * dx + dz * dz;
+                if (distanceSquared < 4 || distanceSquared > maxJumpDistanceSquared) {
+                    continue;
+                }
+                int horizontalCost = (int) Math.ceil(Math.sqrt(distanceSquared) * 10);
+                for (int dy = -1; dy <= 1; dy++) {
+                    int cost = horizontalCost + 30 + Math.abs(dy) * 15;
+                    result.add(new Move(position.offset(dx, dy, dz), MoveAction.PARKOUR_JUMP, cost));
                 }
             }
         }
         return result;
     }
 
-    private static boolean canMove(Level level, BlockPos from, BlockPos to) {
+    private static boolean canMove(Level level, BlockPos from, Move move) {
+        BlockPos to = move.position();
+        if (move.action() == MoveAction.PARKOUR_JUMP) {
+            return canJump(level, from, to);
+        }
         if (from.getX() != to.getX() && from.getZ() != to.getZ()) {
             BlockPos xCorner = new BlockPos(to.getX(), from.getY(), from.getZ());
             BlockPos zCorner = new BlockPos(from.getX(), from.getY(), to.getZ());
@@ -173,6 +194,29 @@ final class TreePathfinder {
                 if (!isPassable(level, between)) {
                     return false;
                 }
+            }
+        }
+        return isSafeFloor(level, to.below());
+    }
+
+    private static boolean canJump(Level level, BlockPos from, BlockPos to) {
+        double dx = to.getX() - from.getX();
+        double dz = to.getZ() - from.getZ();
+        double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
+        if (Math.abs(to.getY() - from.getY()) > 1 || horizontalDistance > MAX_JUMP_DISTANCE) {
+            return false;
+        }
+
+        int samples = (int) Math.ceil(horizontalDistance * 4);
+        for (int sample = 1; sample < samples; sample++) {
+            double progress = sample / (double) samples;
+            double x = from.getX() + 0.5 + dx * progress;
+            double z = from.getZ() + 0.5 + dz * progress;
+            double y = from.getY() + (to.getY() - from.getY()) * progress
+                    + JUMP_ARC_HEIGHT * 4 * progress * (1 - progress);
+            BlockPos feet = new BlockPos((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+            if (!isPassable(level, feet)) {
+                return false;
             }
         }
         return isSafeFloor(level, to.below());
@@ -239,10 +283,10 @@ final class TreePathfinder {
         BlockPos current = target;
         while (previous.containsKey(current)) {
             PreviousMove move = previous.get(current);
-            path.add(new PathStep(current, move.action()));
+            path.add(new PathStep(current, move.action(), move.from()));
             current = move.from();
         }
-        path.add(new PathStep(current, MoveAction.START));
+        path.add(new PathStep(current, MoveAction.START, current));
         java.util.Collections.reverse(path);
         return path;
     }
@@ -264,10 +308,11 @@ final class TreePathfinder {
         START,
         WALK,
         JUMP,
-        DROP
+        DROP,
+        PARKOUR_JUMP
     }
 
-    record PathStep(BlockPos position, MoveAction action) {
+    record PathStep(BlockPos position, MoveAction action, BlockPos from) {
     }
 
     private static boolean withinReach(BlockPos first, BlockPos second) {

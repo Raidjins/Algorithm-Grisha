@@ -391,7 +391,9 @@ public final class NpcAgentManager {
             return;
         }
         BlockPos routeGoal = agent.route.get(agent.routeIndex).position();
-        if (reachedRouteGoal(grisha, routeGoal)) {
+        TreePathfinder.PathStep step = agent.route.get(agent.routeIndex);
+        if (reachedRouteGoal(grisha, routeGoal)
+                && (step.action() != TreePathfinder.MoveAction.PARKOUR_JUMP || grisha.onGround())) {
             agent.routeIndex++;
             if (agent.routeIndex < agent.route.size()) {
                 driveWaypoint(agent, grisha, 1.5);
@@ -512,6 +514,19 @@ public final class NpcAgentManager {
 
     private static void jumpForWaypoint(GrishaEntity grisha, TreePathfinder.PathStep step) {
         BlockPos waypoint = step.position();
+        if (step.action() == TreePathfinder.MoveAction.PARKOUR_JUMP) {
+            double dx = waypoint.getX() - step.from().getX();
+            double dz = waypoint.getZ() - step.from().getZ();
+            double distance = Math.sqrt(dx * dx + dz * dz);
+            double runup = ((grisha.getX() - step.from().getX() - 0.5) * dx
+                    + (grisha.getZ() - step.from().getZ() - 0.5) * dz) / distance;
+            if (runup >= 0.2 && Math.abs(grisha.getY() - step.from().getY()) < 0.75
+                    && grisha.onGround()) {
+                grisha.getJumpControl().jump();
+            }
+            return;
+        }
+
         double dx = grisha.getX() - (waypoint.getX() + 0.5);
         double dz = grisha.getZ() - (waypoint.getZ() + 0.5);
         if (step.action() == TreePathfinder.MoveAction.JUMP
@@ -672,8 +687,10 @@ public final class NpcAgentManager {
                 return;
             }
 
-            BlockPos routeGoal = agent.route.get(agent.routeIndex).position();
-            if (reachedRouteGoal(cat, routeGoal)) {
+            TreePathfinder.PathStep routeStep = agent.route.get(agent.routeIndex);
+            BlockPos routeGoal = routeStep.position();
+            if (reachedRouteGoal(cat, routeGoal)
+                    && (routeStep.action() != TreePathfinder.MoveAction.PARKOUR_JUMP || cat.onGround())) {
                 agent.routeIndex++;
                 agent.stuckTicks = 0;
                 agent.lastPosition = cat.position();
