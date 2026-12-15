@@ -29,6 +29,11 @@ final class TreePathfinder {
     }
 
     static List<PathStep> findRouteToLog(Level level, BlockPos start, BlockPos log) {
+        return findRouteToLog(level, start, log, Set.of());
+    }
+
+    static List<PathStep> findRouteToLog(
+            Level level, BlockPos start, BlockPos log, Set<JumpEdge> failedJumps) {
         Set<BlockPos> goals = new HashSet<>();
         for (int dx = -4; dx <= 4; dx++) {
             for (int dz = -4; dz <= 4; dz++) {
@@ -40,7 +45,7 @@ final class TreePathfinder {
                 }
             }
         }
-        return findPathToGoals(level, start, goals);
+        return findPathToGoals(level, start, goals, failedJumps);
     }
 
     static List<BlockPos> findPathToBlock(Level level, BlockPos start, BlockPos target) {
@@ -48,6 +53,11 @@ final class TreePathfinder {
     }
 
     static List<PathStep> findRouteToBlock(Level level, BlockPos start, BlockPos target) {
+        return findRouteToBlock(level, start, target, Set.of());
+    }
+
+    static List<PathStep> findRouteToBlock(
+            Level level, BlockPos start, BlockPos target, Set<JumpEdge> failedJumps) {
         Set<BlockPos> goals = new HashSet<>();
         for (int dx = -3; dx <= 3; dx++) {
             for (int dy = -3; dy <= 3; dy++) {
@@ -63,10 +73,11 @@ final class TreePathfinder {
                 }
             }
         }
-        return findPathToGoals(level, start, goals);
+        return findPathToGoals(level, start, goals, failedJumps);
     }
 
-    private static List<PathStep> findPathToGoals(Level level, BlockPos start, Set<BlockPos> goals) {
+    private static List<PathStep> findPathToGoals(
+            Level level, BlockPos start, Set<BlockPos> goals, Set<JumpEdge> failedJumps) {
         if (goals.isEmpty()) {
             return List.of();
         }
@@ -102,9 +113,11 @@ final class TreePathfinder {
                 BlockPos neighbor = move.position();
                 if (!withinBounds(walkableStart, neighbor)
                         || !isStandable(level, neighbor)
+                        || isFailedJump(current, neighbor, move.action(), failedJumps)
                         || !canMove(level, current, move)) {
                     continue;
                 }
+
                 int newCost = costs.get(current) + move.cost();
                 if (newCost >= costs.getOrDefault(neighbor, Integer.MAX_VALUE)) {
                     continue;
@@ -116,6 +129,12 @@ final class TreePathfinder {
             }
         }
         return List.of();
+    }
+
+    private static boolean isFailedJump(
+            BlockPos from, BlockPos to, MoveAction action, Set<JumpEdge> failedJumps) {
+        return (action == MoveAction.JUMP || action == MoveAction.PARKOUR_JUMP)
+                && failedJumps.contains(new JumpEdge(from, to));
     }
 
     private static BlockPos findNearbyStandable(Level level, BlockPos origin) {
@@ -325,6 +344,9 @@ final class TreePathfinder {
     }
 
     record PathStep(BlockPos position, MoveAction action, BlockPos from) {
+    }
+
+    record JumpEdge(BlockPos from, BlockPos to) {
     }
 
     private static boolean withinReach(BlockPos first, BlockPos second) {

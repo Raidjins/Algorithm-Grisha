@@ -46,7 +46,7 @@ public final class NpcAgentManager {
     private static final double FOLLOW_SPEED = 1.35;
     private static final double FOLLOW_STOP_DISTANCE_SQUARED = 6.25;
     private static final double ITEM_PICKUP_RADIUS_SQUARED = 6.25;
-    private static final double PARKOUR_JUMP_SPEED = 2.0;
+    private static final double PARKOUR_JUMP_SPEED = 1.7;
     private static final String PATH_STICK_NAME = "Палочка Гриши";
     private static final Map<UUID, NpcAgent> AGENTS = new HashMap<>();
     private static volatile ClientView clientView = ClientView.empty();
@@ -123,6 +123,9 @@ public final class NpcAgentManager {
             agent.manualTarget = null;
             agent.route = List.of();
             agent.steps = List.copyOf(steps);
+            agent.failedJumps.clear();
+            agent.jumpFailureCounts.clear();
+            agent.routeTarget = null;
             agent.stepIndex = 0;
             agent.status = "Получил поручение, готовлю первый шаг.";
             beginNextStep(server, agent);
@@ -225,9 +228,13 @@ public final class NpcAgentManager {
             }
             agent.manualRouteActive = true;
             agent.manualTarget = target.immutable();
+            agent.routeTarget = target.immutable();
+            agent.failedJumps.clear();
+            agent.jumpFailureCounts.clear();
             agent.route = List.copyOf(path);
             agent.routeIndex = 0;
             agent.jumpRequestedStep = null;
+            agent.jumpWasAirborne = false;
             agent.stuckTicks = 0;
             agent.lastRouteDistance = Double.NaN;
             agent.routeProgressCheckTick = grisha.tickCount;
@@ -398,6 +405,11 @@ public final class NpcAgentManager {
         TreePathfinder.PathStep step = agent.route.get(agent.routeIndex);
         if (reachedRouteStep(grisha, step)) {
             agent.routeIndex++;
+            agent.jumpRequestedStep = null;
+            agent.jumpWasAirborne = false;
+            agent.lastRouteDistance = Double.NaN;
+            agent.routeProgressCheckTick = grisha.tickCount;
+            agent.stuckTicks = 0;
             if (agent.routeIndex < agent.route.size()) {
                 driveWaypoint(agent, grisha, 1.5);
                 return;
@@ -407,11 +419,19 @@ public final class NpcAgentManager {
             agent.status = "Пришёл к указанному месту.";
             return;
         }
-        if (missedJumpLanding(agent, grisha, step)
-                || routeHasStalled(agent, grisha, step.position(), 80)) {
+        boolean missedJump = missedJumpLanding(agent, grisha, step);
+        if (missedJump) {
+            rememberFailedJump(agent, step);
+        }
+        if (missedJump || routeHasStalled(agent, grisha, step.position(), 80)) {
             haltMovement(grisha);
             List<TreePathfinder.PathStep> revised =
-                    TreePathfinder.findRouteToBlock(level, grisha.blockPosition(), agent.manualTarget);
+                    TreePathfinder.findRouteToBlock(
+                            level, grisha.blockPosition(), agent.manualTarget, agent.failedJumps);
+            if (revised.isEmpty()) {
+                revised = TreePathfinder.findRouteToBlock(
+                        level, grisha.blockPosition(), agent.manualTarget);
+            }
             if (revised.isEmpty()) {
                 agent.manualRouteActive = false;
                 agent.route = List.of();
@@ -421,6 +441,7 @@ public final class NpcAgentManager {
             agent.route = List.copyOf(revised);
             agent.routeIndex = 0;
             agent.jumpRequestedStep = null;
+            agent.jumpWasAirborne = false;
             agent.stuckTicks = 0;
             agent.lastRouteDistance = Double.NaN;
             agent.routeProgressCheckTick = grisha.tickCount;
@@ -520,11 +541,19 @@ public final class NpcAgentManager {
 
     private static boolean missedJumpLanding(
             NpcAgent agent, GrishaEntity grisha, TreePathfinder.PathStep step) {
-        return agent.jumpRequestedStep == step
-                && (step.action() == TreePathfinder.MoveAction.JUMP
-                || step.action() == TreePathfinder.MoveAction.PARKOUR_JUMP)
-                && grisha.onGround()
-                && grisha.getY() < step.from().getY() - 0.75;
+        boolean jumpStep = step.action() == TreePathfinder.MoveAction.JUMP
+                || step.action() == TreePathfinder.MoveAction.PARKOUR_JUMP;
+        return jumpStep
+                && agent.jumpRequestedStep == step
+                && agent.jumpWasAirborne
+                && grisha.onGround();
+    }
+
+    private static void rememberFailedJump(NpcAgent agent, TreePathfinder.PathStep step) {
+        TreePathfinder.JumpEdge failedJump =
+                new TreePathfinder.JumpEdge(step.from().immutable(), step.position().immutable());
+        agent.failedJumps.add(failedJump);
+        agent.jumpFailureCounts.merge(failedJump, 1, Integer::sum);
     }
 
     private static boolean routeHasStalled(
@@ -552,24 +581,39 @@ public final class NpcAgentManager {
         BlockPos waypoint = step.position();
         if (step.action() != TreePathfinder.MoveAction.JUMP
                 && step.action() != TreePathfinder.MoveAction.PARKOUR_JUMP) {
+            agent.jumpRequestedStep = null;
+            agent.jumpWasAirborne = false;
+            return;
+        }
+
+        if (agent.jumpRequestedStep == step && !grisha.onGround()) {
+            agent.jumpWasAirborne = true;
             return;
         }
 
         double dx = waypoint.getX() - step.from().getX();
         double dz = waypoint.getZ() - step.from().getZ();
         double distance = Math.sqrt(dx * dx + dz * dz);
+        if (distance == 0.0) {
+            return;
+        }
         double offsetX = grisha.getX() - step.from().getX() - 0.5;
         double offsetZ = grisha.getZ() - step.from().getZ() - 0.5;
         double runup = (offsetX * dx + offsetZ * dz) / distance;
         double crossTrack = Math.abs(offsetX * dz - offsetZ * dx) / distance;
+        TreePathfinder.JumpEdge edge = new TreePathfinder.JumpEdge(step.from(), waypoint);
+        int failures = agent.jumpFailureCounts.getOrDefault(edge, 0);
+        double launchWindowStart = failures == 0 ? 0.05 : failures % 2 == 1 ? -0.2 : 0.3;
+        double launchWindowEnd = launchWindowStart + 0.55;
         boolean retry = agent.jumpRequestedStep == step && grisha.onGround()
                 && grisha.tickCount - agent.jumpRequestedAtTick >= JUMP_RETRY_TICKS;
         if ((agent.jumpRequestedStep != step || retry)
-                && runup >= -0.05 && runup <= 0.85 && crossTrack <= 0.35
+                && runup >= launchWindowStart && runup <= launchWindowEnd && crossTrack <= 0.3
                 && Math.abs(grisha.getY() - step.from().getY()) < 0.75
                 && grisha.onGround()) {
             grisha.getJumpControl().jump();
             agent.jumpRequestedStep = step;
+            agent.jumpWasAirborne = false;
             agent.jumpRequestedAtTick = grisha.tickCount;
         }
     }
@@ -731,6 +775,8 @@ public final class NpcAgentManager {
             if (reachedRouteStep(cat, routeStep)) {
                 agent.routeIndex++;
                 agent.stuckTicks = 0;
+                agent.jumpRequestedStep = null;
+                agent.jumpWasAirborne = false;
                 agent.lastRouteDistance = Double.NaN;
                 agent.routeProgressCheckTick = cat.tickCount;
                 if (agent.routeIndex < agent.route.size()) {
@@ -738,8 +784,11 @@ public final class NpcAgentManager {
                 }
                 return;
             }
-            if (missedJumpLanding(agent, cat, routeStep)
-                    || routeHasStalled(agent, cat, routeStep.position(), 100)) {
+            boolean missedJump = missedJumpLanding(agent, cat, routeStep);
+            if (missedJump) {
+                rememberFailedJump(agent, routeStep);
+            }
+            if (missedJump || routeHasStalled(agent, cat, routeStep.position(), 100)) {
                 boolean wood = agent.steps.get(agent.stepIndex).action().equals("gather_wood");
                 haltMovement(cat);
                 if (!setRoute(agent, level, cat.blockPosition(), destination, wood)) {
@@ -922,15 +971,26 @@ public final class NpcAgentManager {
 
     private static boolean setRoute(
             NpcAgent agent, ServerLevel level, BlockPos start, BlockPos target, boolean wood) {
+        if (!target.equals(agent.routeTarget)) {
+            agent.failedJumps.clear();
+            agent.jumpFailureCounts.clear();
+            agent.routeTarget = target.immutable();
+        }
         List<TreePathfinder.PathStep> path = wood
-                ? TreePathfinder.findRouteToLog(level, start, target)
-                : TreePathfinder.findRouteToBlock(level, start, target);
+                ? TreePathfinder.findRouteToLog(level, start, target, agent.failedJumps)
+                : TreePathfinder.findRouteToBlock(level, start, target, agent.failedJumps);
+        if (path.isEmpty()) {
+            path = wood
+                    ? TreePathfinder.findRouteToLog(level, start, target)
+                    : TreePathfinder.findRouteToBlock(level, start, target);
+        }
         if (path.isEmpty()) {
             return false;
         }
         agent.route = List.copyOf(path);
         agent.routeIndex = 0;
         agent.jumpRequestedStep = null;
+        agent.jumpWasAirborne = false;
         agent.stuckTicks = 0;
         agent.lastRouteDistance = Double.NaN;
         agent.routeProgressCheckTick = 0;
@@ -1260,8 +1320,10 @@ public final class NpcAgentManager {
         private int routeIndex;
         private TreePathfinder.PathStep jumpRequestedStep;
         private int jumpRequestedAtTick;
-        private double lastRouteDistance = Double.NaN;
-        private int routeProgressCheckTick;
+        private boolean jumpWasAirborne;
+        private final Set<TreePathfinder.JumpEdge> failedJumps = new HashSet<>();
+        private final Map<TreePathfinder.JumpEdge, Integer> jumpFailureCounts = new HashMap<>();
+        private BlockPos routeTarget;
         private boolean manualRouteActive;
         private BlockPos manualTarget;
         private int miningTicks;
