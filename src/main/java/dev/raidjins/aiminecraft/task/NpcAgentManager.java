@@ -1324,6 +1324,8 @@ public final class NpcAgentManager {
         private final Set<TreePathfinder.JumpEdge> failedJumps = new HashSet<>();
         private final Map<TreePathfinder.JumpEdge, Integer> jumpFailureCounts = new HashMap<>();
         private BlockPos routeTarget;
+        private double lastRouteDistance = Double.NaN;
+        private int routeProgressCheckTick;
         private boolean manualRouteActive;
         private BlockPos manualTarget;
         private int miningTicks;
