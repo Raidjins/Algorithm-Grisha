@@ -5,10 +5,10 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
@@ -24,6 +24,10 @@ final class TreePathfinder {
     }
 
     static List<BlockPos> findPath(Level level, BlockPos start, BlockPos log) {
+        return positions(findRouteToLog(level, start, log));
+    }
+
+    static List<PathStep> findRouteToLog(Level level, BlockPos start, BlockPos log) {
         Set<BlockPos> goals = new HashSet<>();
         for (int dx = -4; dx <= 4; dx++) {
             for (int dz = -4; dz <= 4; dz++) {
@@ -39,6 +43,10 @@ final class TreePathfinder {
     }
 
     static List<BlockPos> findPathToBlock(Level level, BlockPos start, BlockPos target) {
+        return positions(findRouteToBlock(level, start, target));
+    }
+
+    static List<PathStep> findRouteToBlock(Level level, BlockPos start, BlockPos target) {
         Set<BlockPos> goals = new HashSet<>();
         for (Direction direction : Direction.Plane.HORIZONTAL) {
             for (int distance = 1; distance <= 3; distance++) {
@@ -53,7 +61,7 @@ final class TreePathfinder {
         return findPathToGoals(level, start, goals);
     }
 
-    private static List<BlockPos> findPathToGoals(Level level, BlockPos start, Set<BlockPos> goals) {
+    private static List<PathStep> findPathToGoals(Level level, BlockPos start, Set<BlockPos> goals) {
         if (goals.isEmpty()) {
             return List.of();
         }
@@ -63,7 +71,7 @@ final class TreePathfinder {
             return List.of();
         }
         if (goals.contains(walkableStart)) {
-            return List.of(walkableStart);
+            return List.of(new PathStep(walkableStart, MoveAction.START));
         }
 
         Map<BlockPos, Integer> costs = new HashMap<>();
@@ -135,6 +143,7 @@ final class TreePathfinder {
                 for (int dy = -2; dy <= 1; dy++) {
                     MoveAction action = dy > 0 ? MoveAction.JUMP : dy < 0 ? MoveAction.DROP : MoveAction.WALK;
                     int cost = (diagonal ? 14 : 10) + switch (action) {
+                        case START -> 0;
                         case WALK -> 0;
                         case JUMP -> 18 + dy * 12;
                         case DROP -> 6 + -dy * 8;
@@ -225,16 +234,21 @@ final class TreePathfinder {
                 .orElse(Integer.MAX_VALUE);
     }
 
-    private static List<BlockPos> reconstruct(Map<BlockPos, PreviousMove> previous, BlockPos target) {
-        List<BlockPos> path = new ArrayList<>();
+    private static List<PathStep> reconstruct(Map<BlockPos, PreviousMove> previous, BlockPos target) {
+        List<PathStep> path = new ArrayList<>();
         BlockPos current = target;
-        path.add(current);
         while (previous.containsKey(current)) {
-            current = previous.get(current).from();
-            path.add(current);
+            PreviousMove move = previous.get(current);
+            path.add(new PathStep(current, move.action()));
+            current = move.from();
         }
+        path.add(new PathStep(current, MoveAction.START));
         java.util.Collections.reverse(path);
         return path;
+    }
+
+    private static List<BlockPos> positions(List<PathStep> route) {
+        return route.stream().map(PathStep::position).toList();
     }
 
     private record QueueNode(BlockPos position, double score, int pathCost) {
@@ -246,10 +260,14 @@ final class TreePathfinder {
     private record PreviousMove(BlockPos from, MoveAction action) {
     }
 
-    private enum MoveAction {
+    enum MoveAction {
+        START,
         WALK,
         JUMP,
         DROP
+    }
+
+    record PathStep(BlockPos position, MoveAction action) {
     }
 
     private static boolean withinReach(BlockPos first, BlockPos second) {

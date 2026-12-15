@@ -111,7 +111,7 @@ public final class NpcAgentManager {
             ServerPlayer owner = server.getPlayerList().getPlayer(ownerId);
             Entity entity = owner == null ? null : owner.level().getEntity(agent.entityId);
             if (entity instanceof GrishaEntity grisha) {
-                grisha.getNavigation().stop();
+                haltMovement(grisha);
             }
             agent.followOwner = false;
             agent.comeToOwner = false;
@@ -146,7 +146,7 @@ public final class NpcAgentManager {
             ServerPlayer owner = server.getPlayerList().getPlayer(ownerId);
             Entity entity = owner == null ? null : owner.level().getEntity(agent.entityId);
             if (entity instanceof GrishaEntity grisha) {
-                grisha.getNavigation().stop();
+                haltMovement(grisha);
             }
             agent.manualRouteActive = false;
             agent.manualTarget = null;
@@ -204,7 +204,14 @@ public final class NpcAgentManager {
             if (!agent.steps.isEmpty()) {
                 finishTask(server, agent, false, "Поручение остановлено: строю маршрут к указанному блоку.");
             }
-            List<BlockPos> path = TreePathfinder.findPathToBlock(owner.level(), grisha.blockPosition(), target);
+            agent.followOwner = false;
+            agent.comeToOwner = false;
+            agent.manualRouteActive = false;
+            agent.manualTarget = null;
+            agent.route = List.of();
+            haltMovement(grisha);
+            List<TreePathfinder.PathStep> path =
+                    TreePathfinder.findRouteToBlock(owner.level(), grisha.blockPosition(), target);
             if (path.isEmpty()) {
                 agent.manualRouteActive = false;
                 agent.manualTarget = null;
@@ -213,22 +220,19 @@ public final class NpcAgentManager {
                 tell(server, ownerId, agent.status);
                 return;
             }
-            agent.followOwner = false;
-            agent.comeToOwner = false;
             agent.manualRouteActive = true;
             agent.manualTarget = target.immutable();
             agent.route = List.copyOf(path);
-            agent.routeIndex = path.size() > 1 ? 1 : 0;
-            agent.fallbackNavigation = true;
+            agent.routeIndex = 0;
             agent.stuckTicks = 0;
             agent.lastPosition = null;
-            grisha.getNavigation().stop();
+            haltMovement(grisha);
             agent.status = "Построен маршрут к " + target.toShortString() + ".";
-            if (reachedRouteGoal(grisha, path.get(path.size() - 1))) {
+            if (reachedRouteGoal(grisha, path.get(path.size() - 1).position())) {
                 agent.manualRouteActive = false;
                 agent.status = "Уже нахожусь у указанного блока.";
             } else {
-                startWaypointNavigation(agent, grisha, 1.5);
+                driveWaypoint(agent, grisha, 1.5);
             }
             tell(server, ownerId, agent.status);
         });
@@ -262,7 +266,7 @@ public final class NpcAgentManager {
             if (!following && !agent.steps.isEmpty()) {
                 finishTask(server, agent, false, "Поручение остановлено: Гриша остаётся на месте.");
             }
-            grisha.getNavigation().stop();
+            haltMovement(grisha);
             if (agent.steps.isEmpty()) {
                 agent.route = List.of();
                 agent.followRetryTicks = 0;
@@ -300,7 +304,7 @@ public final class NpcAgentManager {
             agent.manualTarget = null;
             agent.route = List.of();
             agent.followRetryTicks = 0;
-            grisha.getNavigation().stop();
+            haltMovement(grisha);
             tell(server, ownerId, "Гриша бежит к тебе.");
         });
     }
@@ -386,21 +390,14 @@ public final class NpcAgentManager {
             agent.manualRouteActive = false;
             return;
         }
-        BlockPos routeGoal = agent.fallbackNavigation
-                ? agent.route.get(agent.routeIndex)
-                : agent.route.get(agent.route.size() - 1);
+        BlockPos routeGoal = agent.route.get(agent.routeIndex).position();
         if (reachedRouteGoal(grisha, routeGoal)) {
-            if (agent.fallbackNavigation) {
-                agent.routeIndex++;
-                if (agent.routeIndex < agent.route.size()) {
-                    grisha.getNavigation().stop();
-                    BlockPos nextWaypoint = agent.route.get(agent.routeIndex);
-                    jumpForWaypoint(grisha, nextWaypoint);
-                    startWaypointNavigation(agent, grisha, 1.5);
-                    return;
-                }
+            agent.routeIndex++;
+            if (agent.routeIndex < agent.route.size()) {
+                driveWaypoint(agent, grisha, 1.5);
+                return;
             }
-            grisha.getNavigation().stop();
+            haltMovement(grisha);
             agent.manualRouteActive = false;
             agent.status = "Пришёл к указанному месту.";
             return;
@@ -412,8 +409,9 @@ public final class NpcAgentManager {
             agent.lastPosition = grisha.position();
         }
         if (agent.stuckTicks > 80) {
-            grisha.getNavigation().stop();
-            List<BlockPos> revised = TreePathfinder.findPathToBlock(level, grisha.blockPosition(), agent.manualTarget);
+            haltMovement(grisha);
+            List<TreePathfinder.PathStep> revised =
+                    TreePathfinder.findRouteToBlock(level, grisha.blockPosition(), agent.manualTarget);
             if (revised.isEmpty()) {
                 agent.manualRouteActive = false;
                 agent.route = List.of();
@@ -421,19 +419,13 @@ public final class NpcAgentManager {
                 return;
             }
             agent.route = List.copyOf(revised);
-            agent.routeIndex = revised.size() > 1 ? 1 : 0;
-            agent.fallbackNavigation = true;
+            agent.routeIndex = 0;
             agent.stuckTicks = 0;
             agent.lastPosition = null;
-            routeGoal = agent.route.get(agent.routeIndex);
-            jumpForWaypoint(grisha, routeGoal);
-            startWaypointNavigation(agent, grisha, 1.5);
+            driveWaypoint(agent, grisha, 1.5);
             return;
         }
-        jumpForWaypoint(grisha, routeGoal);
-        if (grisha.getNavigation().isDone()) {
-            startWaypointNavigation(agent, grisha, 1.5);
-        }
+        driveWaypoint(agent, grisha, 1.5);
     }
 
     private static boolean pickupNearbyItems(NpcAgent agent, ServerLevel level, GrishaEntity grisha) {
@@ -467,7 +459,7 @@ public final class NpcAgentManager {
 
     private static void tickFollow(NpcAgent agent, ServerPlayer owner, GrishaEntity grisha) {
         if (grisha.distanceToSqr(owner) <= FOLLOW_STOP_DISTANCE_SQUARED) {
-            grisha.getNavigation().stop();
+            haltMovement(grisha);
             agent.followRetryTicks = 0;
             agent.status = "Рядом с владельцем.";
             return;
@@ -490,7 +482,7 @@ public final class NpcAgentManager {
 
     private static void tickComeToOwner(NpcAgent agent, ServerPlayer owner, GrishaEntity grisha) {
         if (grisha.distanceToSqr(owner) <= FOLLOW_STOP_DISTANCE_SQUARED) {
-            grisha.getNavigation().stop();
+            haltMovement(grisha);
             agent.comeToOwner = false;
             agent.followRetryTicks = 0;
             agent.status = "Пришёл к владельцу.";
@@ -518,43 +510,33 @@ public final class NpcAgentManager {
                 && Math.abs(grisha.getY() - goal.getY()) < 0.75;
     }
 
-    private static void jumpForWaypoint(GrishaEntity grisha, BlockPos waypoint) {
+    private static void jumpForWaypoint(GrishaEntity grisha, TreePathfinder.PathStep step) {
+        BlockPos waypoint = step.position();
         double dx = grisha.getX() - (waypoint.getX() + 0.5);
         double dz = grisha.getZ() - (waypoint.getZ() + 0.5);
-        if (waypoint.getY() > grisha.blockPosition().getY()
-                && dx * dx + dz * dz <= 2.25
+        if (step.action() == TreePathfinder.MoveAction.JUMP
+                && dx * dx + dz * dz <= 4.0
                 && grisha.onGround()) {
             grisha.getJumpControl().jump();
         }
     }
 
-    private static void startRouteNavigation(NpcAgent agent, GrishaEntity grisha, double speed) {
-        if (agent.route.isEmpty()) {
+    private static void driveWaypoint(NpcAgent agent, GrishaEntity grisha, double speed) {
+        if (agent.routeIndex >= agent.route.size()) {
+            haltMovement(grisha);
             return;
         }
-        if (!grisha.getNavigation().isDone()) {
-            return;
-        }
-        if (!agent.fallbackNavigation) {
-            BlockPos goal = agent.route.get(agent.route.size() - 1);
-            if (grisha.getNavigation().moveTo(
-                    goal.getX() + 0.5, goal.getY(), goal.getZ() + 0.5, speed)) {
-                return;
-            }
-            agent.fallbackNavigation = true;
-        }
-        if (agent.routeIndex < agent.route.size()) {
-            startWaypointNavigation(agent, grisha, speed);
-        }
+        TreePathfinder.PathStep step = agent.route.get(agent.routeIndex);
+        BlockPos waypoint = step.position();
+        grisha.getMoveControl().setWantedPosition(
+                waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5, speed);
+        jumpForWaypoint(grisha, step);
     }
 
-    private static boolean startWaypointNavigation(NpcAgent agent, GrishaEntity grisha, double speed) {
-        if (agent.routeIndex >= agent.route.size()) {
-            return false;
-        }
-        BlockPos waypoint = agent.route.get(agent.routeIndex);
-        return grisha.getNavigation().moveTo(
-                waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5, speed);
+    private static void haltMovement(GrishaEntity grisha) {
+        grisha.getNavigation().stop();
+        grisha.getMoveControl().setWantedPosition(
+                grisha.getX(), grisha.getY(), grisha.getZ(), 0.0);
     }
 
     private static void updateClientView(Minecraft client, MinecraftServer server, UUID ownerId) {
@@ -578,7 +560,9 @@ public final class NpcAgentManager {
                 entity instanceof GrishaEntity grisha ? grisha.getHealth() : 0.0F,
                 entity instanceof GrishaEntity grisha ? grisha.getMaxHealth() : 10.0F,
                 List.copyOf(items), agent.status,
-                agent.manualRouteActive ? List.copyOf(agent.route) : List.of());
+                agent.manualRouteActive
+                        ? agent.route.stream().map(TreePathfinder.PathStep::position).toList()
+                        : List.of());
         client.execute(() -> {
             if (client.getSingleplayerServer() == server && client.player != null
                     && client.player.getUUID().equals(ownerId)) {
@@ -676,6 +660,7 @@ public final class NpcAgentManager {
         if (agent.activity == Activity.WALKING) {
             BlockPos destination = agent.targetBlocks.get(agent.targetIndex);
             if (agent.routeIndex >= agent.route.size()) {
+                haltMovement(cat);
                 if (agent.steps.get(agent.stepIndex).action().equals("go_to_structure")) {
                     agent.stepIndex++;
                     agent.activity = Activity.IDLE;
@@ -687,22 +672,13 @@ public final class NpcAgentManager {
                 return;
             }
 
-            BlockPos routeGoal = agent.fallbackNavigation
-                    ? agent.route.get(agent.routeIndex)
-                    : agent.route.get(agent.route.size() - 1);
+            BlockPos routeGoal = agent.route.get(agent.routeIndex).position();
             if (reachedRouteGoal(cat, routeGoal)) {
-                if (agent.fallbackNavigation) {
-                    agent.routeIndex++;
-                } else {
-                    agent.routeIndex = agent.route.size();
-                }
+                agent.routeIndex++;
                 agent.stuckTicks = 0;
                 agent.lastPosition = cat.position();
-                cat.getNavigation().stop();
-                if (agent.fallbackNavigation && agent.routeIndex < agent.route.size()) {
-                    BlockPos nextWaypoint = agent.route.get(agent.routeIndex);
-                    jumpForWaypoint(cat, nextWaypoint);
-                    startWaypointNavigation(agent, cat, 1.4);
+                if (agent.routeIndex < agent.route.size()) {
+                    driveWaypoint(agent, cat, 1.4);
                 }
                 return;
             }
@@ -714,20 +690,13 @@ public final class NpcAgentManager {
             }
             if (agent.stuckTicks > 100) {
                 boolean wood = agent.steps.get(agent.stepIndex).action().equals("gather_wood");
-                cat.getNavigation().stop();
+                haltMovement(cat);
                 if (!setRoute(agent, level, cat.blockPosition(), destination, wood)) {
                     advanceGatherTarget(server, agent, level, cat, wood);
                 }
                 return;
             }
-            jumpForWaypoint(cat, routeGoal);
-            if (cat.getNavigation().isDone()) {
-                if (agent.fallbackNavigation) {
-                    startWaypointNavigation(agent, cat, 1.4);
-                } else {
-                    startRouteNavigation(agent, cat, 1.4);
-                }
-            }
+            driveWaypoint(agent, cat, 1.4);
             return;
         }
 
@@ -902,15 +871,14 @@ public final class NpcAgentManager {
 
     private static boolean setRoute(
             NpcAgent agent, ServerLevel level, BlockPos start, BlockPos target, boolean wood) {
-        List<BlockPos> path = wood
-                ? TreePathfinder.findPath(level, start, target)
-                : TreePathfinder.findPathToBlock(level, start, target);
+        List<TreePathfinder.PathStep> path = wood
+                ? TreePathfinder.findRouteToLog(level, start, target)
+                : TreePathfinder.findRouteToBlock(level, start, target);
         if (path.isEmpty()) {
             return false;
         }
-        agent.route = path;
-        agent.routeIndex = path.size() > 1 ? 1 : 0;
-        agent.fallbackNavigation = true;
+        agent.route = List.copyOf(path);
+        agent.routeIndex = 0;
         agent.stuckTicks = 0;
         agent.lastPosition = null;
         return true;
@@ -1200,7 +1168,7 @@ public final class NpcAgentManager {
     private static void finishTask(MinecraftServer server, NpcAgent agent, boolean success, String message) {
         ServerPlayer owner = server.getPlayerList().getPlayer(agent.ownerId);
         if (owner != null && owner.level().getEntity(agent.entityId) instanceof GrishaEntity grisha) {
-            grisha.getNavigation().stop();
+            haltMovement(grisha);
         }
         agent.activity = Activity.IDLE;
         agent.steps = List.of();
@@ -1209,7 +1177,6 @@ public final class NpcAgentManager {
         agent.route = List.of();
         agent.manualRouteActive = false;
         agent.manualTarget = null;
-        agent.fallbackNavigation = false;
         agent.followRetryTicks = 0;
         agent.status = message;
         tell(server, agent.ownerId, message);
@@ -1234,11 +1201,10 @@ public final class NpcAgentManager {
         private final SimpleContainer inventory = new SimpleContainer(36);
         private List<AiStep> steps = List.of();
         private List<BlockPos> targetBlocks = List.of();
-        private List<BlockPos> route = List.of();
+        private List<TreePathfinder.PathStep> route = List.of();
         private int stepIndex;
         private int targetIndex;
         private int routeIndex;
-        private boolean fallbackNavigation;
         private boolean manualRouteActive;
         private BlockPos manualTarget;
         private int miningTicks;
