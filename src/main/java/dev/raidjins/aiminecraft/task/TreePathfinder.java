@@ -1,7 +1,6 @@
 package dev.raidjins.aiminecraft.task;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -50,10 +49,14 @@ final class TreePathfinder {
 
     static List<PathStep> findRouteToBlock(Level level, BlockPos start, BlockPos target) {
         Set<BlockPos> goals = new HashSet<>();
-        for (Direction direction : Direction.Plane.HORIZONTAL) {
-            for (int distance = 1; distance <= 3; distance++) {
-                for (int dy = -1; dy <= 1; dy++) {
-                    BlockPos goal = target.relative(direction, distance).above(dy);
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = -3; dy <= 3; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    int distanceSquared = dx * dx + dy * dy + dz * dz;
+                    if (distanceSquared == 0 || distanceSquared > 9) {
+                        continue;
+                    }
+                    BlockPos goal = target.offset(dx, dy, dz);
                     if (isStandable(level, goal)) {
                         goals.add(goal);
                     }
@@ -164,7 +167,8 @@ final class TreePathfinder {
                 }
                 int horizontalCost = (int) Math.ceil(Math.sqrt(distanceSquared) * 10);
                 for (int dy = -1; dy <= 1; dy++) {
-                    int cost = horizontalCost + 30 + Math.abs(dy) * 15;
+                    int extraDistanceCost = Math.max(0, distanceSquared - 4) * 20;
+                    int cost = horizontalCost + 30 + extraDistanceCost + Math.abs(dy) * 15;
                     result.add(new Move(position.offset(dx, dy, dz), MoveAction.PARKOUR_JUMP, cost));
                 }
             }
@@ -208,15 +212,23 @@ final class TreePathfinder {
         }
 
         int samples = (int) Math.ceil(horizontalDistance * 4);
+        double[][] bodySamples = {
+                {0.0, 0.0}, {0.28, 0.0}, {-0.28, 0.0}, {0.0, 0.28}, {0.0, -0.28},
+                {0.2, 0.2}, {0.2, -0.2}, {-0.2, 0.2}, {-0.2, -0.2}
+        };
         for (int sample = 1; sample < samples; sample++) {
             double progress = sample / (double) samples;
             double x = from.getX() + 0.5 + dx * progress;
             double z = from.getZ() + 0.5 + dz * progress;
             double y = from.getY() + (to.getY() - from.getY()) * progress
                     + JUMP_ARC_HEIGHT * 4 * progress * (1 - progress);
-            BlockPos feet = new BlockPos((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
-            if (!isPassable(level, feet)) {
-                return false;
+            for (double[] offset : bodySamples) {
+                BlockPos feet = new BlockPos(
+                        (int) Math.floor(x + offset[0]), (int) Math.floor(y),
+                        (int) Math.floor(z + offset[1]));
+                if (!isPassable(level, feet)) {
+                    return false;
+                }
             }
         }
         return isSafeFloor(level, to.below());

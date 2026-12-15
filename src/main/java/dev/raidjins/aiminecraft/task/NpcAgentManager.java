@@ -41,6 +41,7 @@ import java.util.function.Predicate;
 public final class NpcAgentManager {
     private static final int SEARCH_RADIUS = 80;
     private static final int MAX_TREE_BLOCKS = 512;
+    private static final int JUMP_RETRY_TICKS = 4;
     private static final double FOLLOW_SPEED = 1.35;
     private static final double FOLLOW_STOP_DISTANCE_SQUARED = 6.25;
     private static final double ITEM_PICKUP_RADIUS_SQUARED = 6.25;
@@ -224,11 +225,12 @@ public final class NpcAgentManager {
             agent.manualTarget = target.immutable();
             agent.route = List.copyOf(path);
             agent.routeIndex = 0;
+            agent.jumpRequestedStep = null;
             agent.stuckTicks = 0;
             agent.lastPosition = null;
             haltMovement(grisha);
             agent.status = "Построен маршрут к " + target.toShortString() + ".";
-            if (reachedRouteGoal(grisha, path.get(path.size() - 1).position())) {
+            if (reachedRouteStep(grisha, path.get(path.size() - 1))) {
                 agent.manualRouteActive = false;
                 agent.status = "Уже нахожусь у указанного блока.";
             } else {
@@ -390,10 +392,8 @@ public final class NpcAgentManager {
             agent.manualRouteActive = false;
             return;
         }
-        BlockPos routeGoal = agent.route.get(agent.routeIndex).position();
         TreePathfinder.PathStep step = agent.route.get(agent.routeIndex);
-        if (reachedRouteGoal(grisha, routeGoal)
-                && (step.action() != TreePathfinder.MoveAction.PARKOUR_JUMP || grisha.onGround())) {
+        if (reachedRouteStep(grisha, step)) {
             agent.routeIndex++;
             if (agent.routeIndex < agent.route.size()) {
                 driveWaypoint(agent, grisha, 1.5);
@@ -422,6 +422,7 @@ public final class NpcAgentManager {
             }
             agent.route = List.copyOf(revised);
             agent.routeIndex = 0;
+            agent.jumpRequestedStep = null;
             agent.stuckTicks = 0;
             agent.lastPosition = null;
             driveWaypoint(agent, grisha, 1.5);
@@ -512,27 +513,36 @@ public final class NpcAgentManager {
                 && Math.abs(grisha.getY() - goal.getY()) < 0.75;
     }
 
-    private static void jumpForWaypoint(GrishaEntity grisha, TreePathfinder.PathStep step) {
+    private static boolean reachedRouteStep(GrishaEntity grisha, TreePathfinder.PathStep step) {
+        boolean jumpStep = step.action() == TreePathfinder.MoveAction.JUMP
+                || step.action() == TreePathfinder.MoveAction.PARKOUR_JUMP;
+        return reachedRouteGoal(grisha, step.position()) && (!jumpStep || grisha.onGround());
+    }
+
+    private static void jumpForWaypoint(
+            NpcAgent agent, GrishaEntity grisha, TreePathfinder.PathStep step) {
         BlockPos waypoint = step.position();
-        if (step.action() == TreePathfinder.MoveAction.PARKOUR_JUMP) {
-            double dx = waypoint.getX() - step.from().getX();
-            double dz = waypoint.getZ() - step.from().getZ();
-            double distance = Math.sqrt(dx * dx + dz * dz);
-            double runup = ((grisha.getX() - step.from().getX() - 0.5) * dx
-                    + (grisha.getZ() - step.from().getZ() - 0.5) * dz) / distance;
-            if (runup >= 0.2 && Math.abs(grisha.getY() - step.from().getY()) < 0.75
-                    && grisha.onGround()) {
-                grisha.getJumpControl().jump();
-            }
+        if (step.action() != TreePathfinder.MoveAction.JUMP
+                && step.action() != TreePathfinder.MoveAction.PARKOUR_JUMP) {
             return;
         }
 
-        double dx = grisha.getX() - (waypoint.getX() + 0.5);
-        double dz = grisha.getZ() - (waypoint.getZ() + 0.5);
-        if (step.action() == TreePathfinder.MoveAction.JUMP
-                && dx * dx + dz * dz <= 4.0
+        double dx = waypoint.getX() - step.from().getX();
+        double dz = waypoint.getZ() - step.from().getZ();
+        double distance = Math.sqrt(dx * dx + dz * dz);
+        double offsetX = grisha.getX() - step.from().getX() - 0.5;
+        double offsetZ = grisha.getZ() - step.from().getZ() - 0.5;
+        double runup = (offsetX * dx + offsetZ * dz) / distance;
+        double crossTrack = Math.abs(offsetX * dz - offsetZ * dx) / distance;
+        boolean retry = agent.jumpRequestedStep == step && grisha.onGround()
+                && grisha.tickCount - agent.jumpRequestedAtTick >= JUMP_RETRY_TICKS;
+        if ((agent.jumpRequestedStep != step || retry)
+                && runup >= 0.2 && runup <= 0.75 && crossTrack <= 0.3
+                && Math.abs(grisha.getY() - step.from().getY()) < 0.75
                 && grisha.onGround()) {
             grisha.getJumpControl().jump();
+            agent.jumpRequestedStep = step;
+            agent.jumpRequestedAtTick = grisha.tickCount;
         }
     }
 
@@ -545,7 +555,7 @@ public final class NpcAgentManager {
         BlockPos waypoint = step.position();
         grisha.getMoveControl().setWantedPosition(
                 waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5, speed);
-        jumpForWaypoint(grisha, step);
+        jumpForWaypoint(agent, grisha, step);
     }
 
     private static void haltMovement(GrishaEntity grisha) {
@@ -688,9 +698,7 @@ public final class NpcAgentManager {
             }
 
             TreePathfinder.PathStep routeStep = agent.route.get(agent.routeIndex);
-            BlockPos routeGoal = routeStep.position();
-            if (reachedRouteGoal(cat, routeGoal)
-                    && (routeStep.action() != TreePathfinder.MoveAction.PARKOUR_JUMP || cat.onGround())) {
+            if (reachedRouteStep(cat, routeStep)) {
                 agent.routeIndex++;
                 agent.stuckTicks = 0;
                 agent.lastPosition = cat.position();
@@ -1222,6 +1230,8 @@ public final class NpcAgentManager {
         private int stepIndex;
         private int targetIndex;
         private int routeIndex;
+        private TreePathfinder.PathStep jumpRequestedStep;
+        private int jumpRequestedAtTick;
         private boolean manualRouteActive;
         private BlockPos manualTarget;
         private int miningTicks;
