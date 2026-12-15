@@ -15,6 +15,7 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -41,7 +42,9 @@ import java.util.function.Predicate;
 public final class NpcAgentManager {
     private static final int SEARCH_RADIUS = 80;
     private static final int MAX_TREE_BLOCKS = 512;
-    private static final double FOLLOW_SPEED = 1.35;
+    private static final double FOLLOW_SPEED = 1.0;
+    private static final double ROUTE_SPEED = 1.0;
+    private static final double PARKOUR_SPEED = 1.3;
     private static final double FOLLOW_STOP_DISTANCE_SQUARED = 6.25;
     private static final double ITEM_PICKUP_RADIUS_SQUARED = 6.25;
     private static final String PATH_STICK_NAME = "Палочка Гриши";
@@ -232,7 +235,7 @@ public final class NpcAgentManager {
                 agent.manualRouteActive = false;
                 agent.status = "Уже нахожусь у указанного блока.";
             } else {
-                driveWaypoint(agent, grisha, 1.5);
+                driveWaypoint(agent, grisha, ROUTE_SPEED);
             }
             tell(server, ownerId, agent.status);
         });
@@ -369,6 +372,7 @@ public final class NpcAgentManager {
                 agent.status = "Гриша не найден в загруженной области. Используй //ai spawn.";
                 continue;
             }
+            grisha.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(GrishaEntity.MOVEMENT_SPEED);
             boolean taskWasActive = !agent.steps.isEmpty();
             if (taskWasActive) {
                 tickTask(server, agent, level, grisha);
@@ -396,7 +400,7 @@ public final class NpcAgentManager {
                 && (step.action() != TreePathfinder.MoveAction.PARKOUR_JUMP || grisha.onGround())) {
             agent.routeIndex++;
             if (agent.routeIndex < agent.route.size()) {
-                driveWaypoint(agent, grisha, 1.5);
+                driveWaypoint(agent, grisha, ROUTE_SPEED);
                 return;
             }
             haltMovement(grisha);
@@ -424,10 +428,10 @@ public final class NpcAgentManager {
             agent.routeIndex = 0;
             agent.stuckTicks = 0;
             agent.lastPosition = null;
-            driveWaypoint(agent, grisha, 1.5);
+            driveWaypoint(agent, grisha, ROUTE_SPEED);
             return;
         }
-        driveWaypoint(agent, grisha, 1.5);
+        driveWaypoint(agent, grisha, ROUTE_SPEED);
     }
 
     private static boolean pickupNearbyItems(NpcAgent agent, ServerLevel level, GrishaEntity grisha) {
@@ -495,7 +499,7 @@ public final class NpcAgentManager {
             return;
         }
         if (grisha.getNavigation().isDone()) {
-            if (grisha.getNavigation().moveTo(owner, FOLLOW_SPEED + 0.2)) {
+            if (grisha.getNavigation().moveTo(owner, FOLLOW_SPEED)) {
                 agent.followRetryTicks = 5;
                 agent.status = "Бегу к владельцу.";
             } else {
@@ -508,7 +512,7 @@ public final class NpcAgentManager {
     private static boolean reachedRouteGoal(GrishaEntity grisha, BlockPos goal) {
         double dx = grisha.getX() - (goal.getX() + 0.5);
         double dz = grisha.getZ() - (goal.getZ() + 0.5);
-        return dx * dx + dz * dz < 0.36
+        return dx * dx + dz * dz < 0.16
                 && Math.abs(grisha.getY() - goal.getY()) < 0.75;
     }
 
@@ -520,7 +524,10 @@ public final class NpcAgentManager {
             double distance = Math.sqrt(dx * dx + dz * dz);
             double runup = ((grisha.getX() - step.from().getX() - 0.5) * dx
                     + (grisha.getZ() - step.from().getZ() - 0.5) * dz) / distance;
-            if (runup >= 0.2 && Math.abs(grisha.getY() - step.from().getY()) < 0.75
+            double crossTrack = Math.abs((grisha.getX() - step.from().getX() - 0.5) * dz
+                    - (grisha.getZ() - step.from().getZ() - 0.5) * dx) / distance;
+            if (runup >= 0.3 && crossTrack <= 0.25
+                    && Math.abs(grisha.getY() - step.from().getY()) < 0.75
                     && grisha.onGround()) {
                 grisha.getJumpControl().jump();
             }
@@ -544,7 +551,8 @@ public final class NpcAgentManager {
         TreePathfinder.PathStep step = agent.route.get(agent.routeIndex);
         BlockPos waypoint = step.position();
         grisha.getMoveControl().setWantedPosition(
-                waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5, speed);
+                waypoint.getX() + 0.5, waypoint.getY(), waypoint.getZ() + 0.5,
+                step.action() == TreePathfinder.MoveAction.PARKOUR_JUMP ? PARKOUR_SPEED : speed);
         jumpForWaypoint(grisha, step);
     }
 
@@ -695,7 +703,7 @@ public final class NpcAgentManager {
                 agent.stuckTicks = 0;
                 agent.lastPosition = cat.position();
                 if (agent.routeIndex < agent.route.size()) {
-                    driveWaypoint(agent, cat, 1.4);
+                    driveWaypoint(agent, cat, ROUTE_SPEED);
                 }
                 return;
             }
@@ -713,7 +721,7 @@ public final class NpcAgentManager {
                 }
                 return;
             }
-            driveWaypoint(agent, cat, 1.4);
+            driveWaypoint(agent, cat, ROUTE_SPEED);
             return;
         }
 
