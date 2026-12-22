@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "grisha",
+	"version": "${version}",
+	"name": "Grisha NPC",
+	"description": "NPC Гриша: ходит и прыгает по маршруту, построенному взвешенным A*.",
+	"authors": [
+		"Grisha"
+	],
+	"contact": {},
+	"license": "CC0-1.0",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.grisha.GrishaMod"
+		],
+		"client": [
+			"com.grisha.client.GrishaModClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
