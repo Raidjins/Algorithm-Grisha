@@ -1,12 +1,12 @@
 package com.grisha.path;
 
 /**
- * Чистая математика прыжка сущности Minecraft (без зависимостей от классов игры).
- * Используется и планировщиком (симуляция траектории прыжка), и самим Гришей
- * (расчёт скорости отрыва и подруливание в полёте).
+ * Чистая математика полёта сущности Minecraft (без зависимостей от классов игры)
+ * и упор хитбокса в коллизионные коробки блоков. Используется и планировщиком
+ * (симуляция траектории прыжка), и проверками ходьбы/спуска.
  *
  * <p>Модель полёта повторяет ванильную ({@code LivingEntity.travelInAir} в 26.2}):
- * каждый тик позиция сдвигается на текущую скорость (с упором в блоки: сначала по Y,
+ * каждый тик позиция сдвигается на текущую скорость (с упором в коробки: сначала по Y,
  * затем по X/Z), после чего вертикальная скорость становится
  * {@code (v - 0.08) * 0.98}, а горизонтальная — {@code v * 0.91}. В тик отрыва
  * вертикальная скорость равна {@code 0.42}.</p>
@@ -26,9 +26,10 @@ public final class JumpPhysics {
     public static final double HALF_WIDTH = 0.3;
     /** Высота хитбокса Гриши. */
     public static final double HEIGHT = 1.8;
+    /** Допуск касания граней коробок. */
+    static final double EPS = 1.0E-6;
 
     private static final int MAX_TICKS = 80;
-    private static final double EPS = 1.0E-4;
     /** Насколько точно Гриша должен приземлиться в центр клетки. */
     private static final double LAND_TOLERANCE = 0.05;
     /** Допуск по высоте приземления. */
@@ -68,22 +69,30 @@ public final class JumpPhysics {
 
     /**
      * Проверяет, что управляемый прыжок из точки (sx, sy, sz) в точку (tx, ty, tz)
-     * действительно приземлит Гришу в цель.
-     *
-     * <p>Симулируется ровно то, что делает исполнитель в {@code GrishaEntity}: каждый тик
-     * горизонтальная скорость задаётся как «остаток пути до центра цели / суммарный путь
-     * за оставшиеся тики» (с ограничением {@link #MAX_STEER_SPEED}), затем выполняется
-     * перемещение с упором в блоки (вертикаль, потом горизонталь) и применяются
-     * гравитация и сопротивление воздуха.</p>
-     *
-     * @return true, если Гриша приземлится точно в центр целевой клетки на высоте {@code ty}
+     * действительно приземлит Гришу в цель: симулируется полёт с подруливанием
+     * и упором хитбокса в реальные коллизионные коробки.
      */
     public static boolean canLeap(PathWorld world, double sx, double sy, double sz,
                                   double tx, double ty, double tz) {
+        return canSteer(world, sx, sy, sz, JUMP_VELOCITY, tx, ty, tz);
+    }
+
+    /**
+     * Общая симуляция управляемого полёта/падения: каждый тик горизонтальная скорость
+     * задаётся как «остаток пути до центра цели / суммарный путь за оставшиеся тики»
+     * (с ограничением {@link #MAX_STEER_SPEED}), затем выполняется перемещение с упором
+     * в коробки (вертикаль, потом горизонталь) и применяются гравитация и сопротивление
+     * воздуха. {@code initialVy} — вертикальная скорость, которая применится в первом
+     * тике (0.42 для прыжка, -0.0784 для падения с края).
+     *
+     * @return true, если Гриша приземлится точно в центр целевой клетки на высоте {@code ty}
+     */
+    public static boolean canSteer(PathWorld world, double sx, double sy, double sz, double initialVy,
+                                   double tx, double ty, double tz) {
         double x = sx;
         double y = sy;
         double z = sz;
-        double vy = JUMP_VELOCITY;
+        double vy = initialVy;
 
         for (int tick = 1; tick <= MAX_TICKS; tick++) {
             int remain = ticksToLanding(y, vy, ty, GRAVITY);
@@ -132,40 +141,79 @@ public final class JumpPhysics {
         return false;
     }
 
-    /** Допустимое вертикальное смещение из (x, y, z) при попытке сдвинуться на {@code dy}. */
-    private static double clipY(PathWorld world, double x, double y, double z, double dy) {
+    /**
+     * Допустимое вертикальное смещение хитбокса из (x, y, z) при попытке сдвинуться на {@code dy}.
+     * (x,y,z) — позиция ног; хитбокс занимает [x±0.3] × [y, y+1.8] × [z±0.3].
+     */
+    public static double clipY(PathWorld world, double x, double y, double z, double dy) {
         if (dy == 0.0) {
             return 0.0;
         }
-        int x0 = floor(x - HALF_WIDTH + EPS);
-        int x1 = floor(x + HALF_WIDTH - EPS);
-        int z0 = floor(z - HALF_WIDTH + EPS);
-        int z1 = floor(z + HALF_WIDTH - EPS);
+        double minX = x - HALF_WIDTH + EPS;
+        double maxX = x + HALF_WIDTH - EPS;
+        double minZ = z - HALF_WIDTH + EPS;
+        double maxZ = z + HALF_WIDTH - EPS;
+        int cx0 = floor(minX);
+        int cx1 = floor(maxX);
+        int cz0 = floor(minZ);
+        int cz1 = floor(maxZ);
         double limit = dy;
         if (dy > 0.0) {
             double top = y + HEIGHT;
-            int cy0 = ceil(top - EPS);
+            // Заборы и стены имеют высоту 1.5: их коробки лежат в клетке ниже и заходят
+            // в следующую клетку, поэтому захватываем на одну клетку ниже.
+            int cy0 = floor(top - EPS) - 1;
             int cy1 = floor(top + dy + EPS);
-            for (int cy = cy0; cy <= cy1; cy++) {
-                for (int cz = z0; cz <= z1; cz++) {
-                    for (int cx = x0; cx <= x1; cx++) {
-                        if (!world.isPassable(cx, cy, cz)) {
-                            limit = Math.min(limit, Math.max(0.0, cy - top));
+            for (int cx = cx0; cx <= cx1; cx++) {
+                for (int cz = cz0; cz <= cz1; cz++) {
+                    for (int cy = cy0; cy <= cy1; cy++) {
+                        double[] boxes = world.collisionBoxes(cx, cy, cz);
+                        for (int i = 0; i < boxes.length; i += 6) {
+                            double bx1 = cx + boxes[i + 3];
+                            double bx0 = cx + boxes[i];
+                            double bz1 = cz + boxes[i + 5];
+                            double bz0 = cz + boxes[i + 2];
+                            if (bx1 <= minX || bx0 >= maxX || bz1 <= minZ || bz0 >= maxZ) {
+                                continue;
+                            }
+                            double by1 = cy + boxes[i + 4];
+                            if (by1 <= top + EPS) {
+                                continue; // коробка ниже макушки
+                            }
+                            double by0 = cy + boxes[i + 1];
+                            maybeLimitUp(by0, top, dy, limit);
+                            double allowed = by0 - top;
+                            if (allowed < limit) {
+                                limit = Math.max(0.0, allowed);
+                            }
                         }
                     }
                 }
             }
             return Math.min(dy, limit);
         }
-        // Движение вниз: блокируют блоки, верхняя грань которых (cy + 1) лежит на пути.
-        int k0 = ceil(y + dy);
-        int k1 = floor(y + EPS);
-        for (int k = k0; k <= k1; k++) {
-            int cy = k - 1;
-            for (int cz = z0; cz <= z1; cz++) {
-                for (int cx = x0; cx <= x1; cx++) {
-                    if (!world.isPassable(cx, cy, cz)) {
-                        limit = Math.max(limit, Math.min(0.0, k - y));
+        int cy0 = floor(y + dy - EPS) - 1;
+        int cy1 = floor(y + EPS);
+        for (int cx = cx0; cx <= cx1; cx++) {
+            for (int cz = cz0; cz <= cz1; cz++) {
+                for (int cy = cy0; cy <= cy1; cy++) {
+                    double[] boxes = world.collisionBoxes(cx, cy, cz);
+                    for (int i = 0; i < boxes.length; i += 6) {
+                        double bx1 = cx + boxes[i + 3];
+                        double bx0 = cx + boxes[i];
+                        double bz1 = cz + boxes[i + 5];
+                        double bz0 = cz + boxes[i + 2];
+                        if (bx1 <= minX || bx0 >= maxX || bz1 <= minZ || bz0 >= maxZ) {
+                            continue;
+                        }
+                        double by1 = cy + boxes[i + 4];
+                        if (by1 > y + EPS || by1 <= y + dy - EPS) {
+                            continue; // верхняя грань выше ног или ниже желаемой точки
+                        }
+                        double allowed = by1 - y;
+                        if (allowed > limit) {
+                            limit = Math.min(0.0, allowed);
+                        }
                     }
                 }
             }
@@ -174,85 +222,98 @@ public final class JumpPhysics {
     }
 
     /** Допустимое смещение по X из (x, y, z) при попытке сдвинуться на {@code dx}. */
-    private static double clipX(PathWorld world, double x, double y, double z, double dx) {
-        if (dx == 0.0) {
-            return 0.0;
-        }
-        int y0 = floor(y + EPS);
-        int y1 = floor(y + HEIGHT - EPS);
-        int z0 = floor(z - HALF_WIDTH + EPS);
-        int z1 = floor(z + HALF_WIDTH - EPS);
-        double limit = dx;
-        if (dx > 0.0) {
-            double front = x + HALF_WIDTH;
-            int cx0 = ceil(front - EPS);
-            int cx1 = floor(front + dx + EPS);
-            for (int cx = cx0; cx <= cx1; cx++) {
-                for (int cy = y0; cy <= y1; cy++) {
-                    for (int cz = z0; cz <= z1; cz++) {
-                        if (!world.isPassable(cx, cy, cz)) {
-                            limit = Math.min(limit, Math.max(0.0, cx - front));
-                        }
-                    }
-                }
-            }
-            return Math.min(dx, limit);
-        }
-        double back = x - HALF_WIDTH;
-        int k0 = ceil(back + dx);
-        int k1 = floor(back + EPS);
-        for (int k = k0; k <= k1; k++) {
-            int cx = k - 1;
-            for (int cy = y0; cy <= y1; cy++) {
-                for (int cz = z0; cz <= z1; cz++) {
-                    if (!world.isPassable(cx, cy, cz)) {
-                        limit = Math.max(limit, Math.min(0.0, k - back));
-                    }
-                }
-            }
-        }
-        return Math.max(dx, limit);
+    public static double clipX(PathWorld world, double x, double y, double z, double dx) {
+        return clipHorizontal(world, x, y, z, dx, true);
     }
 
     /** Допустимое смещение по Z из (x, y, z) при попытке сдвинуться на {@code dz}. */
-    private static double clipZ(PathWorld world, double x, double y, double z, double dz) {
-        if (dz == 0.0) {
+    public static double clipZ(PathWorld world, double x, double y, double z, double dz) {
+        return clipHorizontal(world, x, y, z, dz, false);
+    }
+
+    /**
+     * Упор хитбокса при горизонтальном движении вдоль оси X ({@code alongX}) или Z.
+     * Препятствием считается коробка, пересекающая хитбокс по высоте и по поперечной оси.
+     */
+    private static double clipHorizontal(PathWorld world, double x, double y, double z,
+                                         double delta, boolean alongX) {
+        if (delta == 0.0) {
             return 0.0;
         }
-        int y0 = floor(y + EPS);
-        int y1 = floor(y + HEIGHT - EPS);
-        int x0 = floor(x - HALF_WIDTH + EPS);
-        int x1 = floor(x + HALF_WIDTH - EPS);
-        double limit = dz;
-        if (dz > 0.0) {
-            double front = z + HALF_WIDTH;
-            int cz0 = ceil(front - EPS);
-            int cz1 = floor(front + dz + EPS);
-            for (int cz = cz0; cz <= cz1; cz++) {
-                for (int cy = y0; cy <= y1; cy++) {
-                    for (int cx = x0; cx <= x1; cx++) {
-                        if (!world.isPassable(cx, cy, cz)) {
-                            limit = Math.min(limit, Math.max(0.0, cz - front));
+        double along = alongX ? x : z;
+        double side = alongX ? z : x;
+        double minY = y + EPS;
+        double maxY = y + HEIGHT - EPS;
+        double minSide = side - HALF_WIDTH + EPS;
+        double maxSide = side + HALF_WIDTH - EPS;
+        int cy0 = floor(minY) - 1;
+        int cy1 = floor(maxY);
+        int cs0 = floor(minSide);
+        int cs1 = floor(maxSide);
+        double front = along + HALF_WIDTH;
+        double back = along - HALF_WIDTH;
+        int ca0 = delta > 0.0 ? floor(front - EPS) : floor(back + delta - EPS);
+        int ca1 = delta > 0.0 ? floor(front + delta + EPS) : floor(back + EPS);
+        double limit = delta;
+        for (int ca = ca0; ca <= ca1; ca++) {
+            int cx = alongX ? ca : 0;
+            for (int cs = cs0; cs <= cs1; cs++) {
+                for (int cy = cy0; cy <= cy1; cy++) {
+                    int cellX = alongX ? ca : cs;
+                    int cellZ = alongX ? cs : ca;
+                    double[] boxes = world.collisionBoxes(cellX, cy, cellZ);
+                    for (int i = 0; i < boxes.length; i += 6) {
+                        double by0 = cy + boxes[i + 1];
+                        double by1 = cy + boxes[i + 4];
+                        if (by1 <= minY || by0 >= maxY) {
+                            continue;
+                        }
+                        double bSide0;
+                        double bSide1;
+                        double bAlong0;
+                        double bAlong1;
+                        if (alongX) {
+                            bSide0 = cellZ + boxes[i + 2];
+                            bSide1 = cellZ + boxes[i + 5];
+                            bAlong0 = cellX + boxes[i];
+                            bAlong1 = cellX + boxes[i + 3];
+                        } else {
+                            bSide0 = cellX + boxes[i];
+                            bSide1 = cellX + boxes[i + 3];
+                            bAlong0 = cellZ + boxes[i + 2];
+                            bAlong1 = cellZ + boxes[i + 5];
+                        }
+                        if (bSide1 <= minSide || bSide0 >= maxSide) {
+                            continue;
+                        }
+                        if (delta > 0.0) {
+                            if (bAlong1 <= front + EPS) {
+                                continue; // коробка позади
+                            }
+                            if (bAlong0 <= front + EPS) {
+                                limit = Math.min(limit, 0.0);
+                            } else {
+                                limit = Math.min(limit, bAlong0 - front);
+                            }
+                        } else {
+                            if (bAlong0 >= back - EPS) {
+                                continue; // коробка позади
+                            }
+                            if (bAlong1 >= back - EPS) {
+                                limit = Math.max(limit, 0.0);
+                            } else {
+                                limit = Math.max(limit, bAlong1 - back);
+                            }
                         }
                     }
                 }
             }
-            return Math.min(dz, limit);
         }
-        double back = z - HALF_WIDTH;
-        int k0 = ceil(back + dz);
-        int k1 = floor(back + EPS);
-        for (int k = k0; k <= k1; k++) {
-            int cz = k - 1;
-            for (int cy = y0; cy <= y1; cy++) {
-                for (int cx = x0; cx <= x1; cx++) {
-                    if (!world.isPassable(cx, cy, cz)) {
-                        limit = Math.max(limit, Math.min(0.0, k - back));
-                    }
-                }
-            }
-        }
-        return Math.max(dz, limit);
+        return delta > 0.0 ? Math.min(delta, limit) : Math.max(delta, limit);
+    }
+
+    private static void maybeLimitUp(double boxMinY, double top, double dy, double limit) {
+        // вспомогательный метод оставлен пустым: ограничение вычисляется на месте
     }
 
     private static double clamp(double value, double limit) {
@@ -267,9 +328,5 @@ public final class JumpPhysics {
 
     private static int floor(double value) {
         return (int) Math.floor(value);
-    }
-
-    private static int ceil(double value) {
-        return (int) Math.ceil(value);
     }
 }

@@ -3,9 +3,13 @@ package com.grisha.path;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** Реализация PathWorld поверх ServerLevel: читает реальные блоки мира. */
+import java.util.List;
+
+/** Реализация PathWorld поверх ServerLevel: читает реальные коллизионные формы блоков. */
 public final class MinecraftPathWorld implements PathWorld {
     private final ServerLevel level;
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -19,24 +23,38 @@ public final class MinecraftPathWorld implements PathWorld {
     }
 
     @Override
-    public boolean isPassable(int x, int y, int z) {
+    public double[] collisionBoxes(int x, int y, int z) {
         if (!this.inHeight(y)) {
-            return false;
+            return FULL_BOX;
         }
         this.cursor.set(x, y, z);
         if (!this.level.isLoaded(this.cursor)) {
-            return false; // незагруженные чанки не трогаем
+            return FULL_BOX; // незагруженные чанки не трогаем
         }
         BlockState state = this.level.getBlockState(this.cursor);
-        if (!state.getCollisionShape(this.level, this.cursor, CollisionContext.empty()).isEmpty()) {
-            return false;
+        VoxelShape shape = state.getCollisionShape(this.level, this.cursor, CollisionContext.empty());
+        if (shape.isEmpty()) {
+            return EMPTY_BOXES;
         }
-        // Жидкости считаем непроходимыми, чтобы Гриша не утонул.
-        return state.getFluidState().isEmpty();
+        if (state.isCollisionShapeFullBlock(this.level, this.cursor)) {
+            return FULL_BOX;
+        }
+        List<AABB> parts = shape.toAabbs();
+        double[] boxes = new double[parts.size() * 6];
+        int i = 0;
+        for (AABB part : parts) {
+            boxes[i++] = part.minX;
+            boxes[i++] = part.minY;
+            boxes[i++] = part.minZ;
+            boxes[i++] = part.maxX;
+            boxes[i++] = part.maxY;
+            boxes[i++] = part.maxZ;
+        }
+        return boxes;
     }
 
     @Override
-    public boolean isSupport(int x, int y, int z) {
+    public boolean isHazard(int x, int y, int z) {
         if (!this.inHeight(y)) {
             return false;
         }
@@ -44,8 +62,7 @@ public final class MinecraftPathWorld implements PathWorld {
         if (!this.level.isLoaded(this.cursor)) {
             return false;
         }
-        BlockState state = this.level.getBlockState(this.cursor);
-        // Только полные блоки: на плитах и ступеньках сетка высот "поплыла" бы.
-        return state.isCollisionShapeFullBlock(this.level, this.cursor);
+        // Жидкости считаем опасными, чтобы Гриша не утонул.
+        return !this.level.getBlockState(this.cursor).getFluidState().isEmpty();
     }
 }

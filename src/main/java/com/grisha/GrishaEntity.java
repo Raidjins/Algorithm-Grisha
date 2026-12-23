@@ -2,9 +2,10 @@ package com.grisha;
 
 import com.grisha.path.JumpPhysics;
 import com.grisha.path.MinecraftPathWorld;
+import com.grisha.path.PathGeometry;
 import com.grisha.path.PathPlanner;
 import com.grisha.path.RouteStep;
-import net.minecraft.core.BlockPos;
+import com.grisha.path.Spot;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
@@ -41,8 +42,8 @@ public class GrishaEntity extends PathfinderMob {
     private static final double DROP_ARRIVE_RADIUS = 0.35;
     /** Радиус приземления после прыжка. */
     private static final double LEAP_ARRIVE_RADIUS = 0.4;
-    /** Допуск по высоте при проверке прибытия в клетку. */
-    private static final double VERTICAL_ARRIVE = 0.12;
+    /** Допуск по высоте при проверке прибытия (меньше 1/16, чтобы различать плиты и люки). */
+    private static final double VERTICAL_ARRIVE = 0.03;
     /** Ограничение горизонтальной скорости при подруливании в воздухе. */
     private static final double MAX_STEER_SPEED = 0.85;
     /** Допуск «Гриша уже в центре клетки» перед прыжком. */
@@ -57,7 +58,7 @@ public class GrishaEntity extends PathfinderMob {
     private final List<RouteStep> route = new ArrayList<>();
     /** Индекс шага, к которому Гриша сейчас идёт. route.get(0) — стартовая клетка. */
     private int routeIndex = 1;
-    private BlockPos goal;
+    private Spot goal;
     private int replansLeft = MAX_REPLANS;
     private int stuckTicks = 0;
     private Vec3 stuckAnchor = Vec3.ZERO;
@@ -146,7 +147,7 @@ public class GrishaEntity extends PathfinderMob {
     }
 
     /** Назначает новый маршрут (список начинается со стартовой клетки). */
-    public void setRoute(List<RouteStep> newRoute, BlockPos newGoal) {
+    public void setRoute(List<RouteStep> newRoute, Spot newGoal) {
         this.route.clear();
         this.route.addAll(newRoute);
         this.routeIndex = 1;
@@ -212,14 +213,15 @@ public class GrishaEntity extends PathfinderMob {
         }
     }
 
-    /** Шаг по земле в соседнюю клетку на той же высоте. */
+    /** Шаг по земле в соседнюю клетку: та же высота или подъём не выше 0.6 блока. */
     private void stepWalk(RouteStep target) {
         Vec3 pos = this.position();
         double dx = target.x() + 0.5 - pos.x;
         double dz = target.z() + 0.5 - pos.z;
         double horiz = Math.sqrt(dx * dx + dz * dz);
 
-        if (this.onGround() && Math.abs(pos.y - target.y()) < VERTICAL_ARRIVE && horiz < WALK_ARRIVE_RADIUS) {
+        if (this.onGround() && Math.abs(pos.y - target.feetY()) < VERTICAL_ARRIVE
+            && horiz < WALK_ARRIVE_RADIUS) {
             this.arriveAtStep();
             return;
         }
@@ -240,14 +242,16 @@ public class GrishaEntity extends PathfinderMob {
         double dx = target.x() + 0.5 - pos.x;
         double dz = target.z() + 0.5 - pos.z;
         double horiz = Math.sqrt(dx * dx + dz * dz);
+        RouteStep from = this.route.get(this.routeIndex - 1);
 
         if (this.onGround()) {
-            if (Math.abs(pos.y - target.y()) < VERTICAL_ARRIVE && horiz < DROP_ARRIVE_RADIUS) {
+            boolean leftSourceLevel = Math.abs(pos.y - from.feetY()) > 0.02;
+            if (leftSourceLevel && Math.abs(pos.y - target.feetY()) < VERTICAL_ARRIVE
+                && horiz < DROP_ARRIVE_RADIUS) {
                 this.arriveAtStep();
                 return;
             }
-            RouteStep from = this.route.get(this.routeIndex - 1);
-            if (Math.abs(pos.y - from.y()) > VERTICAL_ARRIVE) {
+            if (leftSourceLevel && Math.abs(pos.y - target.feetY()) >= VERTICAL_ARRIVE) {
                 // Приземлились на другом уровне, но не в клетке назначения — перестраиваем маршрут.
                 this.replanOrStop(level);
                 return;
@@ -302,7 +306,8 @@ public class GrishaEntity extends PathfinderMob {
             if (this.leapInFlight) {
                 // Приземлились.
                 this.leapInFlight = false;
-                if (Math.abs(pos.y - target.y()) < VERTICAL_ARRIVE + 0.1 && horiz < LEAP_ARRIVE_RADIUS) {
+                if (Math.abs(pos.y - target.feetY()) < VERTICAL_ARRIVE + 0.01
+                    && horiz < LEAP_ARRIVE_RADIUS) {
                     this.arriveAtStep();
                 } else {
                     // Промахнулись мимо клетки — перестраиваем маршрут от места приземления.
@@ -311,6 +316,12 @@ public class GrishaEntity extends PathfinderMob {
                 return;
             }
 
+            RouteStep from = this.route.get(this.routeIndex - 1);
+            if (Math.abs(pos.y - from.feetY()) > 0.05) {
+                // Стоим не на той высоте, с которой планировался прыжок.
+                this.replanOrStop(level);
+                return;
+            }
             if (!this.centerAtFromCell()) {
                 return;
             }
@@ -319,7 +330,7 @@ public class GrishaEntity extends PathfinderMob {
             dz = target.z() + 0.5 - pos.z;
 
             // Отрыв: горизонтальная скорость = остаток пути / суммарный путь за время полёта.
-            int ticks = JumpPhysics.ticksToLanding(pos.y, this.getJumpPower(), target.y(), this.getGravity());
+            int ticks = JumpPhysics.ticksToLanding(pos.y, this.getJumpPower(), target.feetY(), this.getGravity());
             if (ticks <= 0) {
                 this.replanOrStop(level);
                 return;
@@ -351,7 +362,7 @@ public class GrishaEntity extends PathfinderMob {
         Vec3 velocity = this.getDeltaMovement();
         double dx = target.x() + 0.5 - pos.x;
         double dz = target.z() + 0.5 - pos.z;
-        int ticks = JumpPhysics.ticksToLanding(pos.y, velocity.y, target.y(), this.getGravity());
+        int ticks = JumpPhysics.ticksToLanding(pos.y, velocity.y, target.feetY(), this.getGravity());
         if (ticks <= 0) {
             ticks = 1;
         }
@@ -374,21 +385,20 @@ public class GrishaEntity extends PathfinderMob {
         }
     }
 
-    /** Перестраивает маршрут от текущей клетки к цели или останавливается, если попытки кончились. */
+    /** Перестраивает маршрут от текущей стоячей точки к цели или останавливается, если попытки кончились. */
     private void replanOrStop(ServerLevel level) {
         this.leapInFlight = false;
-        BlockPos currentGoal = this.goal;
+        Spot currentGoal = this.goal;
         if (currentGoal == null || this.replansLeft <= 0) {
             this.clearRoute();
             return;
         }
         MinecraftPathWorld world = new MinecraftPathWorld(level);
-        BlockPos feet = BlockPos.containing(this.getX(), this.getY() + 1.0E-3, this.getZ());
-        List<RouteStep> newRoute = null;
-        if (this.onGround() && world.isStandable(feet.getX(), feet.getY(), feet.getZ())) {
-            newRoute = PathPlanner.findPath(world, feet.getX(), feet.getY(), feet.getZ(),
-                currentGoal.getX(), currentGoal.getY(), currentGoal.getZ());
-        }
+        Spot start = this.onGround()
+            ? PathGeometry.findStandingSpot(world, this.getX(), this.getY(), this.getZ())
+            : null;
+        List<RouteStep> newRoute = start == null ? null
+            : PathPlanner.findPath(world, start, currentGoal);
         if (newRoute != null && newRoute.size() > 1) {
             int keepReplans = this.replansLeft - 1;
             this.setRoute(newRoute, currentGoal);
