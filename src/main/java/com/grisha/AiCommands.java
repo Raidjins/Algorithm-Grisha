@@ -67,7 +67,7 @@ public final class AiCommands {
 
         int count = 0;
         for (GrishaEntity grisha : grishas) {
-            grisha.clearRoute();
+            grisha.stopFollowing();
             count++;
         }
         final int stopped = count;

@@ -5,7 +5,9 @@ import java.util.TreeSet;
 
 /**
  * Геометрия стояния по коллизионным коробкам: где можно стоять, какая опора под ногами
- * и не мешает ли что-то хитбоксу Гриши (ширина 0.6, высота 1.8).
+ * и не мешает ли что-то хитбоксу Гриши. Планировщик считает, что Гриша может присесть,
+ * поэтому проверки прохода используют высоту 1.5 блока ({@link #HEIGHT}), а стоя
+ * он занимает 1.8 блока ({@link #STAND_HEIGHT}).
  *
  * <p>Состояние планировщика — центр клетки (x+0.5, z+0.5) и высота ног, кратная 1/16 блока.
  * Когда Гриша стоит по центру клетки, его хитбокс целиком лежит в пределах этой клетки
@@ -14,7 +16,10 @@ import java.util.TreeSet;
  */
 public final class PathGeometry {
     public static final double HALF_WIDTH = JumpPhysics.HALF_WIDTH;
+    /** Высота хитбокса, с которой планируются проходы и полёт (в приседе). */
     public static final double HEIGHT = JumpPhysics.HEIGHT;
+    /** Высота хитбокса стоя: если она не помещается, Гриша приседает. */
+    public static final double STAND_HEIGHT = JumpPhysics.STAND_HEIGHT;
     /** Максимальная высота, на которую Гриша может подняться шагом (атрибут STEP_HEIGHT). */
     public static final double STEP_HEIGHT = 0.6;
     public static final double EPS = 1.0E-6;
@@ -159,11 +164,17 @@ public final class PathGeometry {
     }
 
     /**
-     * Свободен ли хитбокс с центром (x, z) и ногами на высоте feetY:
-     * нет пересекающих коллизионных коробок и жидкостей. В отличие от {@link #isStanding},
-     * не требует опоры под ногами — используется для промежуточных точек шага.
+     * Свободен ли хитбокс с центром (x, z) и ногами на высоте feetY (высота {@link #HEIGHT},
+     * т.е. в приседе): нет пересекающих коллизионных коробок и жидкостей. В отличие от
+     * {@link #isStanding}, не требует опоры под ногами — используется для промежуточных
+     * точек шага.
      */
     public static boolean isFreeAt(PathWorld world, double x, double feetY, double z) {
+        return isFreeAt(world, x, feetY, z, HEIGHT);
+    }
+
+    /** То же для произвольной высоты хитбокса (например, {@link #STAND_HEIGHT} — стоя). */
+    public static boolean isFreeAt(PathWorld world, double x, double feetY, double z, double height) {
         double minX = x - HALF_WIDTH + EPS;
         double maxX = x + HALF_WIDTH - EPS;
         double minZ = z - HALF_WIDTH + EPS;
@@ -173,17 +184,40 @@ public final class PathGeometry {
         int cz0 = floor(minZ);
         int cz1 = floor(maxZ);
         int hazardCy0 = floor(feetY + EPS);
-        int hazardCy1 = floor(feetY + HEIGHT - EPS);
+        int hazardCy1 = floor(feetY + height - EPS);
+        for (int cx = cx0; cx <= cx1; cx++) {
+            for (int cz = cz0; cz <= cz1; cz++) {
+                for (int cy = hazardCy0; cy <= hazardCy1; cy++) {
+                    if (world.isHazard(cx, cy, cz)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return hasHeadroom(world, x, feetY, z, height);
+    }
+
+    /**
+     * Есть ли место для хитбокса высотой height с ногами на высоте feetY и центром (x, z):
+     * проверяются только коллизионные коробки блоков, жидкости и прочие опасные клетки
+     * не учитываются. По этой проверке Гриша решает, нужно ли присесть.
+     */
+    public static boolean hasHeadroom(PathWorld world, double x, double feetY, double z, double height) {
+        double minX = x - HALF_WIDTH + EPS;
+        double maxX = x + HALF_WIDTH - EPS;
+        double minZ = z - HALF_WIDTH + EPS;
+        double maxZ = z + HALF_WIDTH - EPS;
+        int cx0 = floor(minX);
+        int cx1 = floor(maxX);
+        int cz0 = floor(minZ);
+        int cz1 = floor(maxZ);
         int boxCy0 = floor(feetY - EPS) - 1;
-        int boxCy1 = floor(feetY + HEIGHT - EPS);
+        int boxCy1 = floor(feetY + height - EPS);
         double bottom = feetY + EPS;
-        double top = feetY + HEIGHT - EPS;
+        double top = feetY + height - EPS;
         for (int cx = cx0; cx <= cx1; cx++) {
             for (int cz = cz0; cz <= cz1; cz++) {
                 for (int cy = boxCy0; cy <= boxCy1; cy++) {
-                    if (cy >= hazardCy0 && cy <= hazardCy1 && world.isHazard(cx, cy, cz)) {
-                        return false;
-                    }
                     double[] boxes = world.collisionBoxes(cx, cy, cz);
                     for (int i = 0; i < boxes.length; i += 6) {
                         double bx1 = cx + boxes[i + 3];

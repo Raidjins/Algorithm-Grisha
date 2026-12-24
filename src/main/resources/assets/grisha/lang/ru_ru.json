@@ -1,0 +1,12 @@
+{
+  "key.category.grisha.grisha": "Гриша",
+  "key.grisha.menu": "Открыть меню Гриши",
+  "key.grisha.quick_menu": "Меню быстрых действий",
+  "container.grisha.title": "Гриша",
+  "container.grisha.quick_menu": "Быстрые действия",
+  "container.grisha.health": "Здоровье",
+  "container.grisha.hunger": "Голод",
+  "message.grisha.not_found": "Гриша не найден",
+  "message.grisha.following": "Гриша идёт за тобой",
+  "message.grisha.stopped": "Гриша остановился"
+}

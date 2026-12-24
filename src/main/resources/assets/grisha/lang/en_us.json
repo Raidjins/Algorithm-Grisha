@@ -1,0 +1,12 @@
+{
+  "key.category.grisha.grisha": "Grisha",
+  "key.grisha.menu": "Open Grisha menu",
+  "key.grisha.quick_menu": "Quick actions menu",
+  "container.grisha.title": "Grisha",
+  "container.grisha.quick_menu": "Quick actions",
+  "container.grisha.health": "Health",
+  "container.grisha.hunger": "Hunger",
+  "message.grisha.not_found": "Grisha not found",
+  "message.grisha.following": "Grisha is following you",
+  "message.grisha.stopped": "Grisha stopped"
+}

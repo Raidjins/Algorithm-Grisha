@@ -24,8 +24,14 @@ public final class JumpPhysics {
     public static final double MAX_STEER_SPEED = 0.85;
     /** Половина ширины хитбокса Гриши. */
     public static final double HALF_WIDTH = 0.3;
-    /** Высота хитбокса Гриши. */
-    public static final double HEIGHT = 1.8;
+    /**
+     * Расчётная высота хитбокса для планировщика и полёта: 1.5 блока, как в приседе.
+     * Гриша умеет приседать и проходить в проём высотой 1.5 блока (под верхним полублоком),
+     * поэтому все проверки прохода и траектории используют эту высоту.
+     */
+    public static final double HEIGHT = 1.5;
+    /** Высота хитбокса Гриши стоя, без приседания. */
+    public static final double STAND_HEIGHT = 1.8;
     /** Допуск касания граней коробок. */
     static final double EPS = 1.0E-6;
 
@@ -143,7 +149,7 @@ public final class JumpPhysics {
 
     /**
      * Допустимое вертикальное смещение хитбокса из (x, y, z) при попытке сдвинуться на {@code dy}.
-     * (x,y,z) — позиция ног; хитбокс занимает [x±0.3] × [y, y+1.8] × [z±0.3].
+     * (x,y,z) — позиция ног; хитбокс занимает [x±0.3] × [y, y+HEIGHT] × [z±0.3].
      */
     public static double clipY(PathWorld world, double x, double y, double z, double dy) {
         if (dy == 0.0) {

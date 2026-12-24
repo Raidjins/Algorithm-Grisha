@@ -3,6 +3,7 @@ package com.grisha;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.menu.v1.ExtendedMenuType;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -33,10 +34,19 @@ public class GrishaMod implements ModInitializer {
             .build(GRISHA_KEY)
     );
 
+    /** Меню Гриши (клавиша I): открывается для ближайшего Гриши. */
+    public static final ExtendedMenuType<GrishaMenu, GrishaMenuData> GRISHA_MENU = Registry.register(
+        BuiltInRegistries.MENU,
+        Identifier.fromNamespaceAndPath(MOD_ID, "grisha_menu"),
+        new ExtendedMenuType<>(GrishaMenu::createClient, GrishaMenuData.STREAM_CODEC)
+    );
+
     @Override
     public void onInitialize() {
         LOGGER.info("Grisha mod initializing");
         FabricDefaultAttributeRegistry.register(GRISHA, GrishaEntity.createAttributes());
+        GrishaAutoSpawn.register();
+        GrishaNetworking.register();
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
             AiCommands.register(dispatcher));

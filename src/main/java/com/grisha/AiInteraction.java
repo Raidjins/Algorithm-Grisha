@@ -116,6 +116,8 @@ public final class AiInteraction {
             return;
         }
 
+        // Новый приказ палочкой заменяет режим следования за игроком.
+        grisha.cancelFollowing();
         grisha.setRoute(foundPath, foundGoal);
         final int steps = foundPath.size() - 1;
         player.sendSystemMessage(Component.literal("Гриша строит маршрут: шагов " + steps + "."));
